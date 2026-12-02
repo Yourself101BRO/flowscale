@@ -9,6 +9,7 @@
 #include "gfx/Device.h"
 #include "gfx/Hud.h"
 #include "core/ScaleMath.h"
+#include "core/ScanoutTracker.h"
 #include "core/Stats.h"
 #include "util/Common.h"
 
@@ -30,14 +31,24 @@ public:
     // Clears the back buffer, copies `content` into `dst`, draws the HUD (if
     // `hud` is non-null) and presents. `tearing` presents immediately (VRR /
     // tearing) when the system supports it; otherwise presents on vsync.
-    Result Present(ID3D11Texture2D* content, const OutRect& dst, bool tearing, const HudState* hud);
+    // `arrivalTime`: capture time of the newest real frame in this image
+    // (Timer::Now() epoch), used for capture -> scanout latency.
+    Result Present(ID3D11Texture2D* content, const OutRect& dst, bool tearing, const HudState* hud,
+                   double arrivalTime = 0.0);
+
+    // Scanout feedback (DXGI frame statistics); values are 0 / <0 until the OS
+    // reports statistics for this swap chain.
+    const ScanoutTracker& Scanout() const { return scanout_; }
+    // True once per newly displayed frame; latencies via Scanout().
+    bool TakeScanoutSample() { const bool b = scanoutNew_; scanoutNew_ = false; return b; }
 
     void SetHud(Hud* hud) { hud_ = hud; }
 
     HWND      Hwnd()     const { return hwnd_; }
     uint32_t  Width()    const { return width_; }
     uint32_t  Height()   const { return height_; }
-    double    RefreshHz() const { return refreshHz_; }
+    // Measured refresh rate when DXGI reports it, else the display-mode value.
+    double    RefreshHz() const { return scanout_.RefreshHz() > 1.0 ? scanout_.RefreshHz() : refreshHz_; }
     static constexpr DXGI_FORMAT kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 private:
@@ -48,6 +59,8 @@ private:
     HWND     hwnd_ = nullptr;
     uint32_t width_ = 0, height_ = 0;
     double   refreshHz_ = 60.0;
+    ScanoutTracker scanout_;
+    bool     scanoutNew_ = false;
     Hud*     hud_ = nullptr;
     bool     tearingCap_ = false;
 

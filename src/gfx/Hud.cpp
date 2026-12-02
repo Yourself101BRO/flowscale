@@ -96,8 +96,12 @@ void Hud::Draw(ID3D11Texture2D* target, const HudState& s) {
     }
 
     wchar_t sub[192];
-    swprintf_s(sub, L"out %.0f fps   latency p50 %.1f / p95 %.1f ms",
-               double(s.outFps), double(s.latencyP50), double(s.latencyP95));
+    if (s.scanoutP50 > 0.f)
+        swprintf_s(sub, L"out %.0f fps @ %.2f Hz   capture\x2192screen %.1f ms (submit p50 %.1f)",
+                   double(s.outFps), double(s.displayHz), double(s.scanoutP50), double(s.latencyP50));
+    else
+        swprintf_s(sub, L"out %.0f fps   latency p50 %.1f / p95 %.1f ms",
+                   double(s.outFps), double(s.latencyP50), double(s.latencyP95));
     ctx_->DrawTextW(sub, UINT32(wcslen(sub)), fmtSmall_.Get(), rSub1, brushLabel_.Get());
     swprintf_s(sub, L"frame %.2f \x00B1 %.2f ms   GPU %.2f ms/frame + %.2f ms flow",
                double(s.frameTimeMs), double(s.pacingJitterMs), double(s.gpuMs), double(s.gpuFlowMs));

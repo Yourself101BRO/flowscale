@@ -52,6 +52,7 @@ enum : HRESULT {
     DXGI_ERROR_DEVICE_REMOVED = 0x887A0005u,
     DXGI_ERROR_DEVICE_RESET   = 0x887A0007u,
     DXGI_STATUS_OCCLUDED      = 0x087A0001u,
+    DXGI_ERROR_FRAME_STATISTICS_DISJOINT = 0x887A000Bu,
 };
 
 enum : UINT { DXGI_USAGE_SHADER_INPUT = 0x10L, DXGI_USAGE_RENDER_TARGET_OUTPUT = 0x40L,
@@ -116,6 +117,8 @@ struct IDXGISwapChain : IDXGIDeviceSubObject {
     virtual HRESULT Present(UINT SyncInterval, UINT Flags) { (void)SyncInterval; (void)Flags; return E_NOTIMPL; }
     virtual HRESULT GetBuffer(UINT Buffer, REFIID riid, void** ppSurface) { (void)Buffer; (void)riid; (void)ppSurface; return E_NOTIMPL; }
     virtual HRESULT SetFullscreenState(BOOL, IDXGIOutput*) { return E_NOTIMPL; }
+    virtual HRESULT GetFrameStatistics(struct DXGI_FRAME_STATISTICS* pStats) { (void)pStats; return E_NOTIMPL; }
+    virtual HRESULT GetLastPresentCount(UINT* pLastPresentCount) { (void)pLastPresentCount; return E_NOTIMPL; }
 };
 
 struct IDXGISurface : IDXGIDeviceSubObject {

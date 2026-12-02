@@ -9,6 +9,7 @@
 #include "../src/core/FlowMath.h"
 #include "../src/core/ScaleMath.h"
 #include "../src/core/QualityGovernor.h"
+#include "../src/core/ScanoutTracker.h"
 
 #include <algorithm>
 #include <cmath>
@@ -363,9 +364,29 @@ static void TestJointBilateralFlow() {
     printf("  flow EPE object: raw %.3f, median %.3f, median+bilateral %.3f px | background: %.3f, %.3f, %.3f | boundary cells: median %.3f -> bilateral %.3f\n",
            epe(f, true), epe(med, true), epe(smo, true), epe(f, false), epe(med, false), epe(smo, false),
            boundaryEpe(med), boundaryEpe(smo));
-    CHECK(epe(smo, true)  < 0.6 * epe(med, true));
-    CHECK(epe(smo, false) < 0.6 * epe(med, false));
+    // Jitter reduction. (0.65: the flow-similarity term below trades a little
+    // of it — measured 0.404 -> 0.428 px — for not spreading outliers.)
+    CHECK(epe(smo, true)  < 0.65 * epe(med, true));
+    CHECK(epe(smo, false) < 0.65 * epe(med, false));
     CHECK(boundaryEpe(smo) < boundaryEpe(med));     // no bleeding across the edge
+
+    // A 3x3 cluster of wrong vectors survives the 3x3 median (5+ of 9). The
+    // bilateral filter must not spread it into the correct cells around it.
+    fs::flow::GridField c = med;
+    for (int y = 2; y <= 4; ++y) for (int x = 31; x <= 33; ++x) { c.u[size_t(y) * W + x] = 20.f; c.v[size_t(y) * W + x] = 20.f; }
+    const auto cs = fs::flow::JointBilateralFlow(c, guide);
+    const auto csNoTerm = fs::flow::JointBilateralFlow(c, guide, 1.5f, 0.06f, 2, 1e6f);   // previous filter
+    double ringBefore = 0, ringAfter = 0, ringNoTerm = 0; int nr = 0;
+    for (int y = 1; y <= 5; ++y) for (int x = 30; x <= 34; ++x) {
+        if (y >= 2 && y <= 4 && x >= 31 && x <= 33) continue;          // the cluster itself
+        const size_t i = size_t(y) * W + x;
+        ringBefore += std::hypot(c.u[i], c.v[i]); ringAfter += std::hypot(cs.u[i], cs.v[i]);
+        ringNoTerm += std::hypot(csNoTerm.u[i], csNoTerm.v[i]); ++nr;
+    }
+    ringBefore /= nr; ringAfter /= nr; ringNoTerm /= nr;
+    printf("  outlier cluster: ring EPE before %.3f, bilateral %.3f px (without similarity term: %.3f px)\n",
+           ringBefore, ringAfter, ringNoTerm);
+    CHECK(ringAfter < ringBefore + 0.05);             // no spreading
 }
 
 // --------------------------------------------- occlusion-aware interpolation --
@@ -548,6 +569,38 @@ static void TestQualityGovernor() {
     CHECK(!g.Update(0, 0, 0, 0));
 }
 
+// -------------------------------------------------------- scanout tracker --
+// Simulated 143.98 Hz display; every present is shown on the 2nd vblank after
+// submit; statistics are polled irregularly (sometimes skipping frames).
+static void TestScanoutTracker() {
+    fs::ScanoutTracker tr;
+    const double V = 1.0 / 143.98, t0 = 100.0;
+    double lastS2S = 0, lastC2S = 0;
+    int samples = 0;
+    for (uint32_t k = 1; k <= 400; ++k) {
+        const double vblankSubmit = std::floor((t0 + k * V) / V);  // vblank index at submit
+        const double submit = (vblankSubmit + 0.3) * V;           // 30 % into the interval
+        const double arrival = submit - 0.004;                    // captured 4 ms earlier
+        tr.OnPresent(k, submit, arrival);
+        if (k % 3 == 0) continue;                                 // poll skipped sometimes
+        const uint32_t shownAt = uint32_t(vblankSubmit) + 2;
+        if (tr.OnFrameStatistics(k, shownAt, shownAt * V)) {
+            ++samples; lastS2S = tr.LastSubmitToScanout(); lastC2S = tr.LastCaptureToScanout();
+        }
+    }
+    printf("  scanout: measured %.3f Hz, submit->scanout %.2f ms, capture->scanout %.2f ms\n",
+           tr.RefreshHz(), lastS2S * 1000, lastC2S * 1000);
+    CHECK(samples > 200);
+    CHECK(std::fabs(tr.RefreshHz() - 143.98) < 0.01);
+    CHECK(Near(lastS2S, 1.7 * V, 1e-9));                          // 2 vblanks minus 0.3
+    CHECK(Near(lastC2S, 1.7 * V + 0.004, 1e-9));
+    // A repeated statistic (same present still on screen) yields no new sample.
+    CHECK(!tr.OnFrameStatistics(400, 999999, 999999 * V));
+    // Unknown present id (ring overwritten / never recorded): no sample.
+    fs::ScanoutTracker t2;
+    CHECK(!t2.OnFrameStatistics(7, 10, 1.0));
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -577,6 +630,7 @@ static void TestOutputRect() {
 int main() {
     TestOutputRect();
     TestQualityGovernor();
+    TestScanoutTracker();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();

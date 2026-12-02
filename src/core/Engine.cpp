@@ -319,7 +319,9 @@ void Engine::PresentLoop(std::stop_token st) {
             HudState hud;
             if (s.showHud) hud = stats.Snapshot();
             const auto res = presenter_.Present(scaler_.Output(), outRect_, tearing,
-                                                s.showHud ? &hud : nullptr);
+                                                s.showHud ? &hud : nullptr, lastRealArrival);
+            if (presenter_.TakeScanoutSample())
+                stats.OnScanout(presenter_.Scanout().LastCaptureToScanout(), presenter_.Scanout().RefreshHz());
             gpuFrame_.End(ctx);
             if (res == Presenter::Result::DeviceLost) { exitWhy = L"GPU device lost (driver reset)"; break; }
 
@@ -334,7 +336,10 @@ void Engine::PresentLoop(std::stop_token st) {
             const FgQuality eq = EffectiveQuality(s);
             std::wstring fgLabel = s.FgLabel();
             if (fgOn) fgLabel += std::wstring(L" \x00B7 ") + Settings::FgQualityName(eq) + (s.autoQuality ? L" (auto)" : L"");
-            if (stats.MaybePublish(submit, fgLabel, Settings::AlgoName(s.algo)) && fgOn && s.autoQuality) {
+            const bool published = stats.MaybePublish(submit, fgLabel, Settings::AlgoName(s.algo));
+            // Adaptive FG targets the MEASURED refresh rate once DXGI reports it.
+            if (published && fgOn && s.fgMode == FgMode::Adaptive && s.fpsCap == 0) ConfigurePacer(s);
+            if (published && fgOn && s.autoQuality) {
                 // Keep FlowScale inside its GPU budget (measured by timestamp queries).
                 const HudState h = stats.Snapshot();
                 if (governor_.Update(h.gpuMs, h.outFps, h.gpuFlowMs, h.srcFps)) {

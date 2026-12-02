@@ -48,15 +48,22 @@ void main(uint3 dt : SV_DispatchThreadID)
     const int2 center = int2(dt.xy) * gridStep + (gridStep >> 1);
     const int2 seed = int2(round(seedF.Load(int3(dt.xy, 0))));
 
+    // Sweep around the seed and around zero motion (cheap insurance for the
+    // most common case: static or slow content).
     float best = 1e9;
     int2 bestD = seed;
-    [loop] for (int dy = -kR; dy <= kR; ++dy)
-        [loop] for (int dx = -kR; dx <= kR; ++dx)
-        {
-            const int2 d = seed + int2(dx, dy);
-            const float sad = SadBlock8(center, center + d);
-            if (sad < best || (sad == best && dot(d, d) < dot(bestD, bestD))) { best = sad; bestD = d; }
-        }
+    [unroll] for (int sweep = 0; sweep < 2; ++sweep)
+    {
+        const int2 base = sweep == 0 ? seed : int2(0, 0);
+        if (sweep == 1 && all(abs(seed) <= kR)) break;            // already covered
+        [loop] for (int dy = -kR; dy <= kR; ++dy)
+            [loop] for (int dx = -kR; dx <= kR; ++dx)
+            {
+                const int2 d = base + int2(dx, dy);
+                const float sad = SadBlock8(center, center + d);
+                if (sad < best || (sad == best && dot(d, d) < dot(bestD, bestD))) { best = sad; bestD = d; }
+            }
+    }
 
     float2 sub = 0;
     if (best > 1e-5)

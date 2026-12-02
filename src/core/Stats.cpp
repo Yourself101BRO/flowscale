@@ -74,6 +74,8 @@ bool Stats::MaybePublish(double now, const std::wstring& fgLabel, const std::wst
     h.pacingJitterMs= float(presentGaps_.StdDev() * 1000.0);
     h.gpuMs         = float(gpu_.Mean());
     h.gpuFlowMs     = float(gpuFlow_.Mean());
+    h.scanoutP50    = float(scanout_.Percentile(0.50) * 1000.0);
+    h.displayHz     = float(displayHz_);
     h.fgLabel       = fgLabel;
     h.algoLabel     = algoLabel;
     h.status        = L"Running";
@@ -81,7 +83,7 @@ bool Stats::MaybePublish(double now, const std::wstring& fgLabel, const std::wst
     presentsInWindow_ = gensInWindow_ = 0;
     windowStart_ = now;
     // Keep latency/pacing windows short so the HUD reacts to setting changes.
-    latency_.Clear(); presentGaps_.Clear(); gpu_.Clear(); gpuFlow_.Clear();
+    latency_.Clear(); presentGaps_.Clear(); gpu_.Clear(); gpuFlow_.Clear(); scanout_.Clear();
 
     std::lock_guard<std::mutex> g(pubMtx_);
     published_ = std::move(h);
@@ -89,7 +91,8 @@ bool Stats::MaybePublish(double now, const std::wstring& fgLabel, const std::wst
 }
 
 void Stats::Reset() {
-    srcArrivals_.Clear(); presentGaps_.Clear(); latency_.Clear(); gpu_.Clear(); gpuFlow_.Clear();
+    srcArrivals_.Clear(); presentGaps_.Clear(); latency_.Clear(); gpu_.Clear(); gpuFlow_.Clear(); scanout_.Clear();
+    displayHz_ = 0.0;
     lastPresent_ = 0.0; windowStart_ = 0.0;
     presentsInWindow_ = gensInWindow_ = 0;
     std::lock_guard<std::mutex> g(pubMtx_);

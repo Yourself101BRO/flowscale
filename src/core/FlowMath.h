@@ -107,24 +107,31 @@ inline FlowField EstimateFlow(const std::vector<float>& prevY, const std::vector
 // Joint bilateral filter on the flow GRID, guided by image luma sampled at
 // the cell centres: neighbours are averaged only where the image looks the
 // same, so motion boundaries that coincide with image edges stay sharp while
-// noisy vectors inside an object are regularised. Same math as
-// flow_smooth.hlsl (radius 2 cells).
+// noisy vectors inside an object are regularised; a flow-similarity term keeps
+// surviving outliers from spreading. Same math as flow_smooth.hlsl (radius 2).
 struct GridField { int w = 0, h = 0; std::vector<float> u, v; };
 
 inline GridField JointBilateralFlow(const GridField& f, const std::vector<float>& guide,
-                                    float sigmaSpatial = 1.5f, float sigmaLuma = 0.06f, int radius = 2) {
+                                    float sigmaSpatial = 1.5f, float sigmaLuma = 0.06f, int radius = 2,
+                                    float sigmaFlow = 2.0f) {
     GridField o = f;
     for (int y = 0; y < f.h; ++y)
         for (int x = 0; x < f.w; ++x) {
             const float g0 = guide[size_t(y) * f.w + x];
+            const float u0 = f.u[size_t(y) * f.w + x], v0 = f.v[size_t(y) * f.w + x];
             float su = 0, sv = 0, sw = 0;
             for (int j = -radius; j <= radius; ++j)
                 for (int i = -radius; i <= radius; ++i) {
                     const int xx = std::clamp(x + i, 0, f.w - 1), yy = std::clamp(y + j, 0, f.h - 1);
                     const size_t k = size_t(yy) * f.w + xx;
                     const float dl = guide[k] - g0;
+                    const float du = f.u[k] - u0, dv = f.v[k] - v0;
+                    // Third term: only average vectors that are similar to this
+                    // cell's, so a wrong vector that survived the median cannot
+                    // spread into its correct neighbours.
                     const float w = std::exp(-float(i * i + j * j) / (2.0f * sigmaSpatial * sigmaSpatial))
-                                  * std::exp(-(dl * dl) / (2.0f * sigmaLuma * sigmaLuma));
+                                  * std::exp(-(dl * dl) / (2.0f * sigmaLuma * sigmaLuma))
+                                  * std::exp(-(du * du + dv * dv) / (2.0f * sigmaFlow * sigmaFlow));
                     su += w * f.u[k]; sv += w * f.v[k]; sw += w;
                 }
             o.u[size_t(y) * f.w + x] = su / sw;

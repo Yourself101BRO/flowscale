@@ -118,7 +118,7 @@ void Presenter::WaitSwapchain(DWORD timeoutMs) {
 }
 
 Presenter::Result Presenter::Present(ID3D11Texture2D* content, const OutRect& dst,
-                                     bool tearing, const HudState* hud) {
+                                     bool tearing, const HudState* hud, double arrivalTime) {
     if (!swap_ || !content) return Result::Ok;
     ID3D11DeviceContext* ctx = dev_->Ctx();
 
@@ -130,7 +130,18 @@ Presenter::Result Presenter::Present(ID3D11Texture2D* content, const OutRect& ds
     if (hud_ && hud) hud_->Draw(backbuf_.Get(), *hud);
 
     const bool tear = tearing && tearingCap_;
+    const double submit = Timer::Now();
     const HRESULT hr = swap_->Present(tear ? 0 : 1, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    if (SUCCEEDED(hr)) {
+        UINT id = 0;
+        if (SUCCEEDED(swap_->GetLastPresentCount(&id))) scanout_.OnPresent(id, submit, arrivalTime);
+        DXGI_FRAME_STATISTICS st{};
+        if (swap_->GetFrameStatistics(&st) == S_OK) {
+            LARGE_INTEGER f; QueryPerformanceFrequency(&f);
+            const double sync = double(st.SyncQPCTime.QuadPart) / double(f.QuadPart);
+            if (scanout_.OnFrameStatistics(st.PresentCount, st.SyncRefreshCount, sync)) scanoutNew_ = true;
+        }
+    }
     if (hr == DXGI_STATUS_OCCLUDED) return Result::Occluded;
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
         LOGE("Present: device lost (0x%08lX, reason 0x%08lX)", (unsigned long)hr,
@@ -142,6 +153,8 @@ Presenter::Result Presenter::Present(ID3D11Texture2D* content, const OutRect& ds
 }
 
 void Presenter::Shutdown() {
+    scanout_ = ScanoutTracker{};
+    scanoutNew_ = false;
     rtv_.Reset();
     backbuf_.Reset();
     swap_.Reset();

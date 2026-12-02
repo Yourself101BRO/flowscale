@@ -27,6 +27,7 @@ cbuffer FgParams : register(b0)
 static const int   kRadius = 2;          // == fs::flow::JointBilateralFlow defaults
 static const float kSigmaSpatial = 1.5;
 static const float kSigmaLuma = 0.06;
+static const float kSigmaFlow = 2.0;     // px: only similar vectors are averaged
 
 float GuideAt(int2 cell)
 {
@@ -41,6 +42,7 @@ void main(uint3 dt : SV_DispatchThreadID)
     const int2 c  = int2(dt.xy);
     const int2 mx = int2(dstSize) - 1;
     const float g0 = GuideAt(c);
+    const float2 f0 = flowIn.Load(int3(c, 0));
     float2 acc = 0;
     float  wsum = 0;
     [unroll] for (int j = -kRadius; j <= kRadius; ++j)
@@ -48,9 +50,12 @@ void main(uint3 dt : SV_DispatchThreadID)
         {
             const int2 n = clamp(c + int2(i, j), int2(0, 0), mx);
             const float dl = GuideAt(n) - g0;
+            const float2 fn = flowIn.Load(int3(n, 0));
+            const float2 df = fn - f0;
             const float w = exp(-float(i * i + j * j) / (2.0 * kSigmaSpatial * kSigmaSpatial))
-                          * exp(-(dl * dl) / (2.0 * kSigmaLuma * kSigmaLuma));
-            acc  += w * flowIn.Load(int3(n, 0));
+                          * exp(-(dl * dl) / (2.0 * kSigmaLuma * kSigmaLuma))
+                          * exp(-dot(df, df) / (2.0 * kSigmaFlow * kSigmaFlow));
+            acc  += w * fn;
             wsum += w;
         }
     flowOut[dt.xy] = acc / wsum;

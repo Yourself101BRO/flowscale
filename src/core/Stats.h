@@ -48,6 +48,8 @@ struct HudState {
     float pacingJitterMs = 0; // std-dev of present-to-present interval, ms
     float gpuMs = 0;          // GPU time per presented frame (scale + FG + HUD), ms
     float gpuFlowMs = 0;      // GPU time of the per-real-frame optical-flow pass, ms
+    float scanoutP50 = 0;     // capture -> scanout (vblank) latency, ms; 0 = not reported by the OS
+    float displayHz = 0;      // measured refresh rate (vblank timing); 0 = not reported
     bool  neuralActive = false;
     std::wstring fgLabel = L"Off";
     std::wstring algoLabel;
@@ -67,6 +69,10 @@ public:
     void OnFrameLatency(double seconds) { latency_.Push(seconds); }
     void OnGpuTime(double ms)     { gpu_.Push(ms); }
     void OnGpuFlowTime(double ms) { gpuFlow_.Push(ms); }
+    void OnScanout(double captureToScanout, double displayHz) {
+        if (captureToScanout > 0.0) scanout_.Push(captureToScanout);
+        displayHz_ = displayHz;
+    }
 
     // Condenses the window into the published HudState when `now` passed the
     // publish interval. Returns true when it published.
@@ -81,7 +87,8 @@ public:
     }
 
 private:
-    MetricRing srcArrivals_{ 512 }, presentGaps_{ 512 }, latency_{ 512 }, gpu_{ 256 }, gpuFlow_{ 128 };
+    MetricRing srcArrivals_{ 512 }, presentGaps_{ 512 }, latency_{ 512 }, gpu_{ 256 }, gpuFlow_{ 128 }, scanout_{ 512 };
+    double     displayHz_ = 0.0;
     double   lastPresent_ = 0.0;
     double   windowStart_ = 0.0;
     uint32_t presentsInWindow_ = 0, gensInWindow_ = 0;
