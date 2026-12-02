@@ -37,9 +37,19 @@ struct TargetWindow {
     std::wstring exe;
 };
 
+struct MonitorInfo {
+    HMONITOR     handle = nullptr;
+    std::wstring device;          // \\.\DISPLAYn — stable across runs
+    uint32_t     width = 0, height = 0;
+    bool         primary = false;
+};
+
 class Engine {
 public:
     static constexpr UINT kMsgEngineExited = WM_APP + 0x31;
+    // Posted when the followed game window moved to another monitor; the UI
+    // restarts the engine so the output window is recreated there.
+    static constexpr UINT kMsgEngineRestart = WM_APP + 0x32;
 
     static Engine& I();
 
@@ -59,6 +69,7 @@ public:
     std::wstring AdapterName() const { return dev_.AdapterName(); }
 
     static std::vector<TargetWindow> EnumerateTargets();
+    static std::vector<MonitorInfo>  EnumerateMonitors();
 
     Stats stats;
 
@@ -94,6 +105,9 @@ private:
 
     HANDLE      timer_ = nullptr;     // high-resolution waitable timer (present thread)
     HWND        notify_ = nullptr;
+    HWND        target_ = nullptr;
+    HMONITOR    outMonitor_ = nullptr;
+    bool        followTarget_ = true;
 
     std::jthread      presentThread_;
     std::atomic<bool> running_{ false };

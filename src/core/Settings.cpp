@@ -39,6 +39,7 @@ std::string Settings::ToJson() const {
     j["autoQuality"]  = autoQuality;
     j["fpsCap"]       = fpsCap;
     j["userShader"]   = WideToUtf8(userShaderName);
+    j["outputMonitor"] = WideToUtf8(outputMonitor);
     j["title"]        = WideToUtf8(targetTitle);
     j["exe"]          = WideToUtf8(targetExe);
     return j.dump(2);
@@ -71,6 +72,7 @@ void Settings::FromJson(const std::string& text) {
     if (auto v = get("autoQuality"); v.is_boolean())    autoQuality = v.get<bool>();
     if (auto v = get("fpsCap");  v.is_number_integer()) fpsCap     = std::clamp(v.get<int>(), 0, 1000);
     if (auto v = get("userShader"); v.is_string())      userShaderName = Utf8ToWide(v.get<std::string>());
+    if (auto v = get("outputMonitor"); v.is_string())   outputMonitor = Utf8ToWide(v.get<std::string>());
     if (auto v = get("title");   v.is_string())         targetTitle = Utf8ToWide(v.get<std::string>());
     if (auto v = get("exe");     v.is_string())         targetExe   = Utf8ToWide(v.get<std::string>());
 }

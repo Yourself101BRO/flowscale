@@ -434,3 +434,7 @@ inline BOOL SetDefaultDllDirectories(DWORD) { return FALSE; }
 inline HANDLE GetCurrentThread() { return nullptr; }
 inline BOOL SetThreadPriority(HANDLE, int) { return FALSE; }
 #define THREAD_PRIORITY_HIGHEST 2
+typedef RECT* LPRECT;
+#define MONITORINFOF_PRIMARY 0x00000001
+typedef BOOL (*MONITORENUMPROC)(HMONITOR, HDC, LPRECT, LPARAM);
+inline BOOL EnumDisplayMonitors(HDC, const RECT*, MONITORENUMPROC, LPARAM) { return FALSE; }

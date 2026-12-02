@@ -84,7 +84,7 @@ private:
 
     static constexpr wchar_t kClass[] = L"FlowScaleMainWnd";
     // Logical (96 dpi) design size of the client area.
-    static constexpr int kClientW = 760, kClientH = 776, kSidebarW = 224;
+    static constexpr int kClientW = 760, kClientH = 808, kSidebarW = 224;
 
     // ---- window / DPI ----
     HWND     hwnd_ = nullptr;
@@ -94,7 +94,9 @@ private:
     float Dpf(float v) const { return v * float(dpi_) / 96.f; }
 
     // ---- native controls ----
-    enum { IDC_TARGET = 101, IDC_ALGO, IDC_FGMODE, IDC_QUAL, IDC_FPS_CAP, IDC_SCALEMODE };
+    enum { IDC_TARGET = 101, IDC_ALGO, IDC_FGMODE, IDC_QUAL, IDC_FPS_CAP, IDC_SCALEMODE, IDC_MONITOR };
+    std::vector<MonitorInfo> monitors_;                  // [i] = combo row i+1 (row 0 = follow game)
+    void    RefreshMonitorList();
     static constexpr int kBuiltinAlgos = 5;              // Nearest..FS1; user shaders follow
     std::vector<std::wstring> userShaders_;
     std::wstring hotkeyWarning_;

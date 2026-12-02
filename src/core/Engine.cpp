@@ -64,6 +64,33 @@ std::vector<TargetWindow> Engine::EnumerateTargets() {
     return out;
 }
 
+std::vector<MonitorInfo> Engine::EnumerateMonitors() {
+    std::vector<MonitorInfo> out;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM lp) -> BOOL {
+        auto* list = reinterpret_cast<std::vector<MonitorInfo>*>(lp);
+        MONITORINFOEXW mi{};
+        mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoW(m, &mi)) {
+            MonitorInfo info;
+            info.handle = m;
+            info.device = mi.szDevice;
+            info.width = uint32_t(mi.rcMonitor.right - mi.rcMonitor.left);
+            info.height = uint32_t(mi.rcMonitor.bottom - mi.rcMonitor.top);
+            info.primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            list->push_back(info);
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&out));
+    return out;
+}
+
+static HMONITOR ResolveOutputMonitor(HWND target, const std::wstring& device) {
+    if (!device.empty())
+        for (const auto& m : Engine::EnumerateMonitors())
+            if (_wcsicmp(m.device.c_str(), device.c_str()) == 0) return m.handle;
+    return MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);   // follow / chosen monitor gone
+}
+
 // --------------------------------------------------------------- lifecycle ----
 bool Engine::Start(HWND target, const Settings& s, HWND notify) {
     if (running_) return true;
@@ -83,8 +110,10 @@ bool Engine::Start(HWND target, const Settings& s, HWND notify) {
         capture_ = CreateCapture(dev_, target);
         if (!capture_) { startError_ = L"could not capture this window"; return false; }
 
-        HMONITOR mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
-        if (!presenter_.Init(dev_, mon)) { startError_ = L"could not create the output window"; Stop(); return false; }
+        target_ = target;
+        followTarget_ = s.outputMonitor.empty();
+        outMonitor_ = ResolveOutputMonitor(target, s.outputMonitor);
+        if (!presenter_.Init(dev_, outMonitor_)) { startError_ = L"could not create the output window"; Stop(); return false; }
         presenter_.SetHud(&hud_);
         if (!hud_.Init(dev_, presenter_.Width(), presenter_.Height(), Presenter::kFormat))
             LOGW("HUD init failed; continuing without overlay");
@@ -337,6 +366,14 @@ void Engine::PresentLoop(std::stop_token st) {
             std::wstring fgLabel = s.FgLabel();
             if (fgOn) fgLabel += std::wstring(L" \x00B7 ") + Settings::FgQualityName(eq) + (s.autoQuality ? L" (auto)" : L"");
             const bool published = stats.MaybePublish(submit, fgLabel, Settings::AlgoName(s.algo));
+            // Follow mode: the game window moved to another monitor -> ask the
+            // UI thread to restart (the output window must be created there).
+            if (published && followTarget_ && !capture_->IsMonitor() && IsWindow(target_) &&
+                MonitorFromWindow(target_, MONITOR_DEFAULTTONEAREST) != outMonitor_) {
+                LOGI("target moved to another monitor; restarting output there");
+                if (notify_) PostMessageW(notify_, kMsgEngineRestart, 0, 0);
+                break;
+            }
             // Adaptive FG targets the MEASURED refresh rate once DXGI reports it.
             if (published && fgOn && s.fgMode == FgMode::Adaptive && s.fpsCap == 0) ConfigurePacer(s);
             if (published && fgOn && s.autoQuality) {

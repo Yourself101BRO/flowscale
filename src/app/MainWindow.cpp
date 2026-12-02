@@ -44,7 +44,7 @@ namespace lay {
     constexpr int PanelRad   = 10;
     constexpr int PanelPad   = 16;
     constexpr int FirstPanelY = 84;
-    constexpr int TargetH  = 84;
+    constexpr int TargetH  = 116;
     constexpr int ScaleH   = 196;
     constexpr int FgH      = 258;
     constexpr int OverlayH = 110;
@@ -188,6 +188,10 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         const int id = LOWORD(wp), code = HIWORD(wp);
         if (code == CBN_SELCHANGE && id == IDC_TARGET) {
             AutoMatchProfile();
+        } else if (code == CBN_SELCHANGE && id == IDC_MONITOR) {
+            if (!building_) { Settings s; CollectSettings(s); ui_ = s; }
+            // The output window lives on one monitor: changing it restarts output.
+            if (running_) { StopEngine(); StartEngine(); }
         } else if (code == CBN_SELCHANGE && (id == IDC_ALGO || id == IDC_FGMODE || id == IDC_QUAL ||
                                              id == IDC_SCALEMODE)) {
             if (!building_) {
@@ -239,6 +243,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else BeginCountdown();
         } else if (hit == HIT_REFRESH) {
             RefreshTargetList();
+            RefreshMonitorList();
             building_ = true;
             RefreshUserShaders();
             SyncComboSelections();
@@ -291,6 +296,10 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 
     case Engine::kMsgEngineExited:
         OnEngineExited();
+        return 0;
+
+    case Engine::kMsgEngineRestart:                        // game moved to another monitor
+        if (running_ || Engine::I().Running()) { StopEngine(); StartEngine(); }
         return 0;
 
     case WM_DESTROY:
@@ -437,6 +446,8 @@ void MainWindow::Layout() {
                          mx + mw - Dp(lay::PanelPad),          p + Dp(38) + Dp(26) };
         MoveChild(IDC_TARGET, mx + Dp(lay::PanelPad), p + Dp(38),
                   mw - 2 * Dp(lay::PanelPad) - Dp(58) - Dp(10), Dp(26));
+        MoveChild(IDC_MONITOR, mx + Dp(lay::PanelPad), p + Dp(72),
+                  mw - 2 * Dp(lay::PanelPad) - Dp(58) - Dp(10), Dp(26));
         y += Dp(lay::TargetH + lay::Gap);
     }
     {   // SCALING
@@ -498,6 +509,7 @@ void MainWindow::BuildChildren() {
     };
     const DWORD combo = DWORD(CBS_DROPDOWNLIST) | DWORD(CBS_OWNERDRAWFIXED) | DWORD(CBS_HASSTRINGS);
     mk(L"COMBOBOX", combo | DWORD(WS_VSCROLL), IDC_TARGET);
+    mk(L"COMBOBOX", combo, IDC_MONITOR);
     mk(L"COMBOBOX", combo | DWORD(WS_VSCROLL), IDC_ALGO);
     mk(L"COMBOBOX", combo, IDC_SCALEMODE);
     mk(L"COMBOBOX", combo, IDC_FGMODE);
@@ -506,6 +518,7 @@ void MainWindow::BuildChildren() {
     SetDlgItemTextW(hwnd_, IDC_FPS_CAP, L"0");
 
     RefreshUserShaders();
+    RefreshMonitorList();
     for (int m = 0; m <= 3; ++m)
         ComboBox_AddString(GetDlgItem(hwnd_, IDC_SCALEMODE), Settings::ScaleModeName(ScaleMode(m)));
     for (int m = 0; m < Settings::FgChoiceCount(); ++m)
@@ -744,6 +757,12 @@ void MainWindow::SyncComboSelections() {
     }
     ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_ALGO), algoIdx);
     ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_SCALEMODE), int(ui_.scaleMode));
+    {
+        int mi = 0;
+        for (size_t i = 0; i < monitors_.size(); ++i)
+            if (!ui_.outputMonitor.empty() && _wcsicmp(monitors_[i].device.c_str(), ui_.outputMonitor.c_str()) == 0) mi = int(i) + 1;
+        ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_MONITOR), mi);
+    }
     ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_FGMODE), ui_.FgChoice());
     ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_QUAL), int(ui_.fgQuality));
     SetDlgItemInt(hwnd_, IDC_FPS_CAP, UINT(std::max(0, ui_.fpsCap)), FALSE);
@@ -761,6 +780,10 @@ void MainWindow::CollectSettings(Settings& s) const {
         s.userShaderName = userShaders_[size_t(a - kBuiltinAlgos)];
     }
     if (sm >= 0) s.scaleMode = ScaleMode(sm);
+    {
+        const int mi = ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_MONITOR));
+        s.outputMonitor = (mi > 0 && mi - 1 < int(monitors_.size())) ? monitors_[size_t(mi - 1)].device : std::wstring{};
+    }
     if (m >= 0) s.SetFgChoice(m);
     if (q >= 0) s.fgQuality = FgQuality(q);
     s.fpsCap = std::clamp(int(GetDlgItemInt(hwnd_, IDC_FPS_CAP, nullptr, FALSE)), 0, 1000);
@@ -784,6 +807,19 @@ void MainWindow::RefreshUserShaders() {
         FindClose(f);
     }
     for (const auto& n : userShaders_) ComboBox_AddString(c, (L"User: " + n).c_str());
+}
+
+void MainWindow::RefreshMonitorList() {
+    HWND c = GetDlgItem(hwnd_, IDC_MONITOR);
+    ComboBox_ResetContent(c);
+    monitors_ = Engine::EnumerateMonitors();
+    ComboBox_AddString(c, L"Output: same monitor as the game (follows it)");
+    for (size_t i = 0; i < monitors_.size(); ++i) {
+        const auto& m = monitors_[i];
+        wchar_t buf[160];
+        swprintf_s(buf, L"Output: display %zu  %ux%u%ls", i + 1, m.width, m.height, m.primary ? L"  (primary)" : L"");
+        ComboBox_AddString(c, buf);
+    }
 }
 
 void MainWindow::AutoMatchProfile() {
