@@ -115,9 +115,11 @@ GPU cost of the added passes: **not measured** (needs hardware; the HUD shows it
 
 - **Flow robustness.** On the white-noise (6,3) translation the GPU went from 13/448 cells (single
   coarse seed) → 165 (multi-candidate seeds + zero search) → 99 (full-res stage + plain bilateral
-  spread surviving outliers) → **pass, ≥ 95 %** (anti-aliased [1 3 3 1] pyramid, outlier-safe
-  bilateral with a flow-similarity term, zero sweep at full res; CI run 46932715328, all 29 GPU
-  checks green). CPU test: a surviving 3×3 outlier cluster spreads into its ring without the
+  spread surviving outliers) → **446/448 backward, 445/448 forward cells** (anti-aliased
+  [1 3 3 1] pyramid, outlier-safe bilateral with a flow-similarity term, zero sweep at full res;
+  CI runs 46932715328 and 46933406156, 29/29 GPU checks). Same run: moving square MAE away
+  from edges 0.0007 / 0.0001 / 0.0010 vs cross-fade 0.0107 / 0.0096 / 0.0111 (t = 0.25 / 0.5 /
+  0.75); HUD region 0.1098 → 0.0000 with the lock. CPU test: a surviving 3×3 outlier cluster spreads into its ring without the
   similarity term (ring EPE 6.052 px) but not with it (0.273 px).
 - **Phase 2.4 — Auto quality** (GPU-budget governor, default on): FlowScale's measured GPU time is
   kept under 25 % of wall-clock GPU time by stepping the preset; unit-tested hysteresis.
