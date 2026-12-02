@@ -35,6 +35,8 @@ SRCS=(
   src/scaling/ScalerChain.cpp
   src/framegen/FrameGen.cpp
   src/neural/NeuralEngine.cpp
+  src/util/Paths.cpp
+  tests/gpu_tests.cpp
 )
 
 WITH_NEURAL=0

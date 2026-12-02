@@ -8,8 +8,9 @@ namespace fs {
 class Device {
 public:
     // Creates the device on the high-performance adapter (dGPU on hybrid
-    // laptops) unless `preferMinimumPower` is set.
-    bool Init(bool debugLayer, bool preferMinimumPower = false);
+    // laptops) unless `preferMinimumPower` is set. `warp` selects the WARP
+    // software rasterizer (used by the GPU test suite in CI).
+    bool Init(bool debugLayer, bool preferMinimumPower = false, bool warp = false);
     bool IsValid() const { return dev_ != nullptr; }
 
     ID3D11Device*        Dev()  const { return dev_.Get(); }

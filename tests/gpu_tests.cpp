@@ -1,0 +1,351 @@
+// FlowScale GPU test suite — runs the real HLSL passes on a D3D11 device and
+// checks them against exact expectations and the CPU reference.
+//
+// Uses WARP (the Windows software rasterizer) by default so it runs on CI
+// machines without a GPU; pass --hardware to run on the default GPU.
+// Shaders are loaded from <exe>\shaders exactly like the app.
+//
+// Every check prints its measured value, so CI logs double as a record.
+#include "core/Settings.h"
+#include "framegen/FrameGen.h"
+#include "gfx/Device.h"
+#include "scaling/ScalerChain.h"
+#include "util/Common.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace fs;
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK_MSG(cond, ...) do { ++g_checks; if (!(cond)) { ++g_failed; printf("  FAIL %s:%d  %s  ", __FILE__, __LINE__, #cond); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+// ---------------------------------------------------------------- images ----
+struct Img {                       // RGB float image, values 0..1
+    int w = 0, h = 0;
+    std::vector<float> px;         // 3 floats per pixel
+    Img() = default;
+    Img(int W, int H, float v = 0.f) : w(W), h(H), px(size_t(W) * H * 3, v) {}
+    float* at(int x, int y) { return &px[(size_t(y) * w + x) * 3]; }
+    const float* at(int x, int y) const { return &px[(size_t(y) * w + x) * 3]; }
+};
+
+static Img Noise(int w, int h, uint32_t seed, float lo = 0.f, float hi = 1.f) {
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> d(lo, hi);
+    Img im(w, h);
+    for (auto& v : im.px) v = d(rng);
+    return im;
+}
+
+// Quantize like an 8-bit texture so expectations match what the GPU sees.
+static float Q8(float v) { return std::round(std::clamp(v, 0.f, 1.f) * 255.f) / 255.f; }
+
+static CPtr<ID3D11Texture2D> UploadBGRA(Device& dev, const Img& im) {
+    std::vector<uint8_t> data(size_t(im.w) * im.h * 4);
+    for (int y = 0; y < im.h; ++y)
+        for (int x = 0; x < im.w; ++x) {
+            const float* p = im.at(x, y);
+            uint8_t* d = &data[(size_t(y) * im.w + x) * 4];
+            d[0] = uint8_t(std::lround(std::clamp(p[2], 0.f, 1.f) * 255.f));   // B
+            d[1] = uint8_t(std::lround(std::clamp(p[1], 0.f, 1.f) * 255.f));   // G
+            d[2] = uint8_t(std::lround(std::clamp(p[0], 0.f, 1.f) * 255.f));   // R
+            d[3] = 255;
+        }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = UINT(im.w); td.Height = UINT(im.h); td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sd{ data.data(), UINT(im.w * 4), 0 };
+    CPtr<ID3D11Texture2D> tex;
+    ThrowIfFailed(dev.Dev()->CreateTexture2D(&td, &sd, tex.GetAddressOf()), "upload");
+    return tex;
+}
+
+static CPtr<ID3D11Texture2D> Staging(Device& dev, ID3D11Texture2D* src) {
+    D3D11_TEXTURE2D_DESC d{};
+    src->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
+    CPtr<ID3D11Texture2D> st;
+    ThrowIfFailed(dev.Dev()->CreateTexture2D(&d, nullptr, st.GetAddressOf()), "staging");
+    dev.Ctx()->CopyResource(st.Get(), src);
+    return st;
+}
+
+// Reads back an RGBA8 or BGRA8 texture as RGB floats.
+static Img ReadColor(Device& dev, ID3D11Texture2D* src) {
+    D3D11_TEXTURE2D_DESC d{};
+    src->GetDesc(&d);
+    auto st = Staging(dev, src);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    ThrowIfFailed(dev.Ctx()->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m), "map");
+    Img im(int(d.Width), int(d.Height));
+    const bool bgra = d.Format == DXGI_FORMAT_B8G8R8A8_UNORM;
+    for (int y = 0; y < im.h; ++y) {
+        const uint8_t* row = static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch;
+        for (int x = 0; x < im.w; ++x) {
+            const uint8_t* s = row + size_t(x) * 4;
+            float* p = im.at(x, y);
+            p[0] = (bgra ? s[2] : s[0]) / 255.f;
+            p[1] = s[1] / 255.f;
+            p[2] = (bgra ? s[0] : s[2]) / 255.f;
+        }
+    }
+    dev.Ctx()->Unmap(st.Get(), 0);
+    return im;
+}
+
+static float HalfToFloat(uint16_t h) {
+    const uint32_t sign = uint32_t(h >> 15) << 31, exp = (h >> 10) & 0x1F, man = h & 0x3FF;
+    uint32_t bits;
+    if (exp == 0) {
+        if (man == 0) bits = sign;
+        else {                                       // subnormal
+            int e = -1; uint32_t m = man;
+            do { m <<= 1; ++e; } while (!(m & 0x400));
+            bits = sign | uint32_t(127 - 15 - e) << 23 | (m & 0x3FF) << 13;
+        }
+    } else if (exp == 31) bits = sign | 0x7F800000u | man << 13;
+    else bits = sign | (exp + 127 - 15) << 23 | man << 13;
+    float f; std::memcpy(&f, &bits, 4); return f;
+}
+
+struct Field { int w = 0, h = 0; std::vector<float> u, v; };
+static Field ReadFlow(Device& dev, ID3D11Texture2D* src) {
+    D3D11_TEXTURE2D_DESC d{};
+    src->GetDesc(&d);
+    auto st = Staging(dev, src);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    ThrowIfFailed(dev.Ctx()->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m), "map flow");
+    Field f; f.w = int(d.Width); f.h = int(d.Height);
+    f.u.resize(size_t(f.w) * f.h); f.v.resize(size_t(f.w) * f.h);
+    for (int y = 0; y < f.h; ++y) {
+        const uint16_t* row = reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
+        for (int x = 0; x < f.w; ++x) {
+            f.u[size_t(y) * f.w + x] = HalfToFloat(row[x * 2 + 0]);
+            f.v[size_t(y) * f.w + x] = HalfToFloat(row[x * 2 + 1]);
+        }
+    }
+    dev.Ctx()->Unmap(st.Get(), 0);
+    return f;
+}
+
+// Mean / max absolute difference over pixels where mask(x, y) is true.
+template <typename Mask>
+static void Diff(const Img& a, const Img& b, Mask mask, double* mae, double* maxe) {
+    double acc = 0, mx = 0; size_t n = 0;
+    for (int y = 0; y < a.h; ++y)
+        for (int x = 0; x < a.w; ++x) {
+            if (!mask(x, y)) continue;
+            for (int c = 0; c < 3; ++c) {
+                const double e = std::fabs(double(a.at(x, y)[c]) - double(b.at(x, y)[c]));
+                acc += e; mx = std::max(mx, e); ++n;
+            }
+        }
+    *mae = n ? acc / double(n) : 0.0;
+    *maxe = mx;
+}
+static bool All(int, int) { return true; }
+
+// ---------------------------------------------------------------- scaler ----
+static Img RunScaler(Device& dev, const Img& src, ScaleAlgo algo, int outW, int outH,
+                     float cas = 0.f, float rcas = 0.f) {
+    Settings s;
+    s.algo = algo; s.casAmount = cas; s.rcasAmount = rcas;
+    ScalerChain sc;
+    if (!sc.Init(dev, s, uint32_t(src.w), uint32_t(src.h), uint32_t(outW), uint32_t(outH))) {
+        printf("  scaler init failed: %ls\n", sc.StatusText().c_str());
+        ++g_failed;
+        return Img(outW, outH);
+    }
+    auto tex = UploadBGRA(dev, src);
+    sc.Process(tex.Get());
+    return ReadColor(dev, sc.Output());
+}
+
+static void TestScalers(Device& dev) {
+    printf("[scaler]\n");
+    const Img noise = Noise(64, 48, 1);
+    Img q = noise; for (auto& v : q.px) v = Q8(v);
+
+    {   // Nearest at 1:1 must be a bit-exact copy.
+        double mae, mx; Diff(RunScaler(dev, noise, ScaleAlgo::Nearest, 64, 48), q, All, &mae, &mx);
+        printf("  nearest 1:1           max %.5f\n", mx);
+        CHECK_MSG(mx < 0.5 / 255.0, "max %.5f", mx);
+    }
+    {   // Nearest 2x = every source pixel replicated into a 2x2 block.
+        const Img out = RunScaler(dev, noise, ScaleAlgo::Nearest, 128, 96);
+        Img ref(128, 96);
+        for (int y = 0; y < 96; ++y) for (int x = 0; x < 128; ++x)
+            for (int c = 0; c < 3; ++c) ref.at(x, y)[c] = q.at(x / 2, y / 2)[c];
+        double mae, mx; Diff(out, ref, All, &mae, &mx);
+        printf("  nearest integer 2x    max %.5f\n", mx);
+        CHECK_MSG(mx < 0.5 / 255.0, "max %.5f", mx);
+    }
+    // Every algorithm (with both sharpeners on) must preserve a constant image.
+    const Img flat(40, 30, 0.5f);
+    const ScaleAlgo algos[] = { ScaleAlgo::Nearest, ScaleAlgo::Bilinear, ScaleAlgo::SharpBilinear,
+                                ScaleAlgo::Lanczos3, ScaleAlgo::FS1 };
+    for (ScaleAlgo a : algos) {
+        const Img out = RunScaler(dev, flat, a, 100, 75, 0.8f, 0.8f);
+        double mae, mx; Diff(out, Img(100, 75, Q8(0.5f)), All, &mae, &mx);
+        printf("  constant preserved    %-20ls max %.5f\n", Settings::AlgoName(a), mx);
+        CHECK_MSG(mx <= 1.5 / 255.0, "%ls max %.5f", Settings::AlgoName(a), mx);
+    }
+    {   // RCAS on a hard edge: stays within the input range, and sharpens
+        // (the step across the edge gets steeper than plain bilinear's).
+        Img edge(32, 16);
+        for (int y = 0; y < 16; ++y) for (int x = 0; x < 32; ++x)
+            for (int c = 0; c < 3; ++c) edge.at(x, y)[c] = x < 16 ? 0.2f : 0.8f;
+        const Img soft  = RunScaler(dev, edge, ScaleAlgo::Bilinear, 96, 48, 0.f, 0.f);
+        const Img sharp = RunScaler(dev, edge, ScaleAlgo::Bilinear, 96, 48, 0.f, 1.0f);
+        float lo = 1.f, hi = 0.f;
+        for (float v : sharp.px) { lo = std::min(lo, v); hi = std::max(hi, v); }
+        auto slope = [](const Img& im) {
+            float m = 0.f;
+            for (int x = 1; x < im.w; ++x) m = std::max(m, std::fabs(im.at(x, 24)[1] - im.at(x - 1, 24)[1]));
+            return m;
+        };
+        printf("  RCAS edge range [%.3f, %.3f]  max step soft %.3f  sharp %.3f\n", lo, hi, slope(soft), slope(sharp));
+        CHECK_MSG(lo >= 0.2f - 1.5f / 255.f && hi <= 0.8f + 1.5f / 255.f, "range [%.3f, %.3f]", lo, hi);
+        CHECK_MSG(slope(sharp) > slope(soft) + 0.01f, "soft %.3f sharp %.3f", slope(soft), slope(sharp));
+    }
+}
+
+// -------------------------------------------------------------- framegen ----
+struct Scene {                       // textured square moving over a textured background
+    int W, H, X0, Y0, S;
+    Img bg, fg;
+    Scene(int w, int h, int x0, int y0, int s) : W(w), H(h), X0(x0), Y0(y0), S(s),
+        bg(Noise(w, h, 21, 0.0f, 0.45f)), fg(Noise(s, s, 22, 0.55f, 1.0f)) {}
+    Img Frame(int dx) const {
+        Img f = bg;
+        for (int y = 0; y < S; ++y) for (int x = 0; x < S; ++x)
+            for (int c = 0; c < 3; ++c) f.at(X0 + dx + x, Y0 + y)[c] = fg.at(x, y)[c];
+        return f;
+    }
+};
+
+static bool FeedPair(Device& dev, FrameGen& fg, const Img& a, const Img& b) {
+    auto ta = UploadBGRA(dev, a), tb = UploadBGRA(dev, b);
+    fg.OnNewRealFrame(ta.Get());
+    fg.OnNewRealFrame(tb.Get());
+    return fg.Ready();
+}
+
+static void TestFrameGen(Device& dev) {
+    printf("[framegen]\n");
+    const int W = 256, H = 160;
+
+    {   // Static content: every t reproduces the frame.
+        FrameGen fg;
+        CHECK_MSG(fg.Init(dev, W, H, DXGI_FORMAT_B8G8R8A8_UNORM, FgQuality::Balanced, 0.5f), "init");
+        const Img im = Noise(W, H, 7);
+        Img q = im; for (auto& v : q.px) v = Q8(v);
+        FeedPair(dev, fg, im, im);
+        for (double t : { 0.25, 0.5, 0.75 }) {
+            double mae, mx; Diff(ReadColor(dev, fg.Generate(t)), q, All, &mae, &mx);
+            printf("  static t=%.2f          max %.5f\n", t, mx);
+            CHECK_MSG(mx <= 1.5 / 255.0, "t=%.2f max %.5f", t, mx);
+        }
+    }
+
+    {   // Global translation: recovered flow vectors.
+        FrameGen fg;
+        fg.Init(dev, W, H, DXGI_FORMAT_B8G8R8A8_UNORM, FgQuality::Balanced, 0.5f);
+        const Img big = Noise(W + 32, H + 32, 9);
+        const int dx = 6, dy = 3;              // content moves right/down by (dx, dy)
+        Img prev(W, H), cur(W, H);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
+            for (int c = 0; c < 3; ++c) {
+                prev.at(x, y)[c] = big.at(x + 16, y + 16)[c];
+                cur.at(x, y)[c]  = big.at(x + 16 - dx, y + 16 - dy)[c];
+            }
+        FeedPair(dev, fg, prev, cur);
+        const Field b = ReadFlow(dev, fg.BackwardFlow()), f = ReadFlow(dev, fg.ForwardFlow());
+        int okB = 0, okF = 0, n = 0;
+        for (int y = 2; y < b.h - 2; ++y) for (int x = 2; x < b.w - 2; ++x) {
+            const size_t i = size_t(y) * b.w + x;
+            ++n;
+            okB += std::fabs(b.u[i] + dx) <= 0.75f && std::fabs(b.v[i] + dy) <= 0.75f;
+            okF += std::fabs(f.u[i] - dx) <= 0.75f && std::fabs(f.v[i] - dy) <= 0.75f;
+        }
+        printf("  translation (%d,%d): backward %d/%d cells, forward %d/%d cells within 0.75 px\n",
+               dx, dy, okB, n, okF, n);
+        CHECK_MSG(okB >= n * 95 / 100 && okF >= n * 95 / 100, "bwd %d fwd %d of %d", okB, okF, n);
+    }
+
+    {   // Moving square: exact real frames at t = 0 / 1, and clearly better
+        // than a cross-fade in between (MAE vs the true intermediate frame).
+        const Scene sc(W, H, 80, 48, 64);
+        const int D = 16;
+        FrameGen fg;
+        fg.Init(dev, W, H, DXGI_FORMAT_B8G8R8A8_UNORM, FgQuality::Quality, 0.5f);
+        const Img prev = sc.Frame(0), cur = sc.Frame(D);
+        FeedPair(dev, fg, prev, cur);
+        Img qp = prev, qc = cur;
+        for (auto& v : qp.px) v = Q8(v);
+        for (auto& v : qc.px) v = Q8(v);
+        {
+            double mae, mx;
+            Diff(ReadColor(dev, fg.Generate(1.0)), qc, All, &mae, &mx);
+            printf("  t=1 vs cur            max %.5f\n", mx);
+            CHECK_MSG(mx <= 1.5 / 255.0, "max %.5f", mx);
+            Diff(ReadColor(dev, fg.Generate(0.0)), qp, All, &mae, &mx);
+            printf("  t=0 vs prev           max %.5f\n", mx);
+            CHECK_MSG(mx <= 1.5 / 255.0, "max %.5f", mx);
+        }
+        const int band = fg.GridStep() + 2;     // grid flow cannot be sharper than a cell
+        for (double t : { 0.25, 0.5, 0.75 }) {
+            const int x0 = sc.X0 + int(D * t);
+            Img truth = sc.Frame(int(D * t));
+            for (auto& v : truth.px) v = Q8(v);
+            Img fade(W, H);
+            for (size_t i = 0; i < fade.px.size(); ++i) fade.px[i] = float((1 - t) * qp.px[i] + t * qc.px[i]);
+            auto mask = [&](int x, int y) {
+                const bool nearX = std::abs(x - x0) < band || std::abs(x - (x0 + sc.S)) < band;
+                const bool nearY = std::abs(y - sc.Y0) < band || std::abs(y - (sc.Y0 + sc.S)) < band;
+                const bool insideY = y > sc.Y0 - band && y < sc.Y0 + sc.S + band;
+                const bool insideX = x > x0 - band && x < x0 + sc.S + band;
+                return !((nearX && insideY) || (nearY && insideX)) && x > band && y > band &&
+                       x < W - band && y < H - band;
+            };
+            const Img out = ReadColor(dev, fg.Generate(t));
+            double eOurs, mOurs, eFade, mFade;
+            Diff(out, truth, mask, &eOurs, &mOurs);
+            Diff(fade, truth, mask, &eFade, &mFade);
+            // Whole-frame numbers too (edges included), for the record.
+            double eAll, mAll; Diff(out, truth, All, &eAll, &mAll);
+            printf("  square t=%.2f  MAE ours %.4f vs cross-fade %.4f (away from edges)  |  ours all-pixels %.4f\n",
+                   t, eOurs, eFade, eAll);
+            CHECK_MSG(eOurs < 0.5 * eFade, "ours %.4f fade %.4f", eOurs, eFade);
+            CHECK_MSG(eOurs < 0.02, "ours %.4f", eOurs);
+        }
+    }
+}
+
+int main(int argc, char** argv) {
+    bool hardware = false;
+    for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--hardware") hardware = true;
+
+    Device dev;
+    if (!dev.Init(false, false, /*warp*/ !hardware)) {
+        printf("could not create a %s D3D11 device\n", hardware ? "hardware" : "WARP");
+        return 2;
+    }
+    printf("FlowScale GPU tests on %ls (%s)\n", dev.AdapterName().c_str(), hardware ? "hardware" : "WARP");
+    try {
+        TestScalers(dev);
+        TestFrameGen(dev);
+    } catch (const std::exception& e) {
+        printf("EXCEPTION: %s\n", e.what());
+        return 3;
+    }
+    printf("%d/%d checks passed\n", g_checks - g_failed, g_checks);
+    return g_failed == 0 ? 0 : 1;
+}

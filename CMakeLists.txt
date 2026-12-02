@@ -9,6 +9,7 @@ option(FLOWSCALE_BUILD_TESTS "Build the pure-math unit tests (build on any OS)" 
 
 # --------------------------------------------------------------- sources ----
 set(FS_UTIL_SRC
+    src/util/Paths.cpp
     src/core/Settings.cpp
     src/core/Profile.cpp
     src/core/Stats.cpp
@@ -142,6 +143,26 @@ if (FLOWSCALE_BUILD_TESTS)
     endif()
     enable_testing()
     add_test(NAME math_tests COMMAND fs_math_tests)
+endif()
+
+# GPU tests (Windows): real HLSL passes on WARP, checked against exact
+# expectations and the CPU reference. Run by ctest in CI.
+if (WIN32 AND FLOWSCALE_BUILD_TESTS)
+    add_executable(fs_gpu_tests tests/gpu_tests.cpp
+        src/util/Paths.cpp src/core/Settings.cpp
+        src/gfx/Device.cpp src/gfx/CShader.cpp
+        src/scaling/ScalerChain.cpp src/framegen/FrameGen.cpp)
+    target_include_directories(fs_gpu_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(fs_gpu_tests PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_compile_options(fs_gpu_tests PRIVATE /permissive- /W4 /EHsc)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    target_link_libraries(fs_gpu_tests PRIVATE d3d11 dxgi d3dcompiler shell32 nlohmann_json::nlohmann_json)
+    add_custom_command(TARGET fs_gpu_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_SOURCE_DIR}/src/scaling/shaders $<TARGET_FILE_DIR:fs_gpu_tests>/shaders/scaling
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_SOURCE_DIR}/src/framegen/shaders $<TARGET_FILE_DIR:fs_gpu_tests>/shaders/framegen)
+    add_test(NAME gpu_tests COMMAND fs_gpu_tests)
 endif()
 
 if (TARGET FlowScale)

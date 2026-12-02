@@ -26,17 +26,19 @@ static CPtr<IDXGIAdapter1> PickAdapter(bool minimumPower) {
     return {};
 }
 
-bool Device::Init(bool debugLayer, bool preferMinimumPower) {
+bool Device::Init(bool debugLayer, bool preferMinimumPower, bool warp) {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     if (debugLayer) flags |= D3D11_CREATE_DEVICE_DEBUG;
 
     D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
     CPtr<ID3D11Device> dev; CPtr<ID3D11DeviceContext> ctx; D3D_FEATURE_LEVEL got{};
 
-    CPtr<IDXGIAdapter1> chosen = PickAdapter(preferMinimumPower);
-    // With an explicit adapter the driver type must be UNKNOWN.
+    CPtr<IDXGIAdapter1> chosen = warp ? CPtr<IDXGIAdapter1>{} : PickAdapter(preferMinimumPower);
+    const D3D_DRIVER_TYPE type = warp ? D3D_DRIVER_TYPE_WARP
+                               : chosen ? D3D_DRIVER_TYPE_UNKNOWN      // explicit adapter => UNKNOWN
+                                        : D3D_DRIVER_TYPE_HARDWARE;
     auto create = [&](UINT fl) {
-        return D3D11CreateDevice(chosen.Get(), chosen ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+        return D3D11CreateDevice(chosen.Get(), type,
                                  nullptr, fl, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
                                  dev.ReleaseAndGetAddressOf(), &got, ctx.ReleaseAndGetAddressOf());
     };

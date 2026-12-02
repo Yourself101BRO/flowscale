@@ -3,54 +3,10 @@
 #include "util/Common.h"
 #include "util/Log.h"
 #include <shellapi.h>
-#include <shlobj.h>
 #include <winrt/base.h>
 
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
-
-namespace {
-// Fills fs::AppDataDir()/ShaderDir()/ModelsDir() results once.
-struct Paths {
-    std::wstring appData, shaderDir, modelsDir;
-    Paths() {
-        wchar_t base[MAX_PATH]{};
-        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, base))) {
-            appData = std::wstring(base) + L"\\FlowScale";
-            CreateDirectoryW(appData.c_str(), nullptr);
-        }
-        wchar_t exe[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, exe, MAX_PATH);
-        std::wstring dir = exe;
-        const size_t slash = dir.find_last_of(L"\\/");
-        if (slash != std::wstring::npos) dir.resize(slash);
-        shaderDir = dir + L"\\shaders";
-        modelsDir = dir + L"\\models";
-        CreateDirectoryW(modelsDir.c_str(), nullptr);
-    }
-};
-} // namespace
-
-namespace fs {
-static Paths g_paths;
-std::wstring AppDataDir() { return g_paths.appData; }
-std::wstring ShaderDir()  { return g_paths.shaderDir; }
-std::wstring ModelsDir()  { return g_paths.modelsDir; }
-std::wstring Utf8ToWide(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
-    std::wstring out(size_t(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n);
-    return out;
-}
-std::string WideToUtf8(const std::wstring& s) {
-    if (s.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
-    std::string out(size_t(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n, nullptr, nullptr);
-    return out;
-}
-} // namespace fs
 
 int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     UNREFERENCED_PARAMETER(show);

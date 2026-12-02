@@ -72,6 +72,11 @@ public:
     // Increments whenever history is invalidated (init, flow re-allocation);
     // the engine resets its pacer when it changes.
     uint32_t    Generation() const { return generation_; }
+    // Read-only views for tests/diagnostics: final (median-filtered) fields,
+    // R16G16_FLOAT, one texel per flow cell, values in source px.
+    ID3D11Texture2D* BackwardFlow() const { return bwd_.tex.Get(); }
+    ID3D11Texture2D* ForwardFlow()  const { return fwd_.tex.Get(); }
+    int              GridStep()     const { return gridStep_; }
     uint32_t    Width()  const { return w_; }
     uint32_t    Height() const { return h_; }
     DXGI_FORMAT Format() const { return fmt_; }
