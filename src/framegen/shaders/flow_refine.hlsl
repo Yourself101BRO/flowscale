@@ -81,10 +81,10 @@ void main(uint3 dt : SV_DispatchThreadID)
     // common case in games, so its neighbourhood is always searched.
     float best = 1e9;
     int2 bestD = seed;
-    [unroll] for (int pass = 0; pass < 2; ++pass)
+    [unroll] for (int sweep = 0; sweep < 2; ++sweep)
     {
-        const int2 base = pass == 0 ? seed : int2(0, 0);
-        if (pass == 1 && all(seed == int2(0, 0))) break;
+        const int2 base = sweep == 0 ? seed : int2(0, 0);
+        if (sweep == 1 && all(seed == int2(0, 0))) break;
         [loop]
         for (int dy = -refineR; dy <= refineR; ++dy)
             [loop]
