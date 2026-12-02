@@ -37,7 +37,7 @@ Ordered by impact on image quality and latency.
    [x] GPU tests on WARP in CI (tests/gpu_tests.cpp); [ ] ghosting metric on real captured sequences
 3. **HUD / text preservation**: [x] static-detail lock (pixel identical in both frames + strong
    local detail → shown unwarped), switchable; CPU + GPU tested
-4. **NVIDIA Optical Flow SDK investigation** (RTX 40 has the OFA). The NVOFA SDK is a
+4. **NVIDIA Optical Flow SDK investigation** — [x] done, see [NVOFA.md](NVOFA.md); blocked on a licensing decision by the user. (RTX 40 has the OFA). The NVOFA SDK is a
    proprietary NVIDIA SDK with its own licence and a D3D11/D3D12/CUDA interface. Plan: optional,
    runtime-loaded (no hard dependency), behind a vendor check, with the compute-shader flow as
    the always-available path. Blocker: licence review before any code lands.
