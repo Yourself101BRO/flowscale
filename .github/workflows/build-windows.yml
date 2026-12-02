@@ -147,6 +147,25 @@ jobs:
             test -f build/Release/DirectML.dll || { echo "DirectML.dll missing"; exit 1; }
           fi
 
+      - name: UI screenshot (visual check of the main window)
+        if: ${{ !inputs.neural }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $out = Join-Path $PWD "ui-main.png"
+          $p = Start-Process -FilePath build/Release/FlowScale.exe -ArgumentList @("--ui-screenshot", $out) -PassThru
+          if (-not $p.WaitForExit(30000)) { $p.Kill(); Write-Host "::warning::screenshot run timed out" }
+          if (Test-Path $out) { Get-Item $out | Format-List Name, Length } else { Write-Host "::warning::no screenshot produced (exit $($p.ExitCode))" }
+
+      - name: Upload UI screenshot
+        if: ${{ !inputs.neural }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ui-screenshot
+          path: ui-main.png
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Package zip
         shell: pwsh
         run: scripts/package.ps1 -BuildDir build/Release -Name ${{ inputs.artifact_name }}

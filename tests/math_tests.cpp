@@ -15,6 +15,7 @@
 #include "../src/core/GpuEngineStats.h"
 #include "../src/core/Recommend.h"
 #include "../src/core/GameDetect.h"
+#include "../src/core/PngWriter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -784,6 +785,25 @@ static void TestGameDetect() {
     CHECK(c.Update(0.0, 10, GameKind::Profiled, false));
 }
 
+// ---------------------------------------------------------------- PNG writer --
+// Writes a 300x200 gradient (multiple stored-deflate blocks); the test runner
+// script decodes it with a standard decoder (Python zlib) when available.
+static void TestPngWriter() {
+    const uint32_t W = 300, H = 200;
+    std::vector<uint8_t> px(size_t(W) * H * 4);
+    for (uint32_t y = 0; y < H; ++y) for (uint32_t x = 0; x < W; ++x) {
+        uint8_t* p = &px[(size_t(y) * W + x) * 4];
+        p[0] = uint8_t(x); p[1] = uint8_t(y); p[2] = uint8_t(x ^ y); p[3] = 255;
+    }
+    const auto png = fs::png::EncodeRgba(px.data(), W, H);
+    CHECK(png.size() > size_t(W) * H * 4);                       // stored: larger than raw
+    CHECK(png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
+    // Known CRC-32 of "IEND" = 0xAE426082 (PNG spec).
+    const uint8_t iend[4] = { 'I', 'E', 'N', 'D' };
+    CHECK(fs::png::Crc32(iend, 4) == 0xAE426082u);
+    CHECK(fs::png::WriteFile("fs_png_test.png", png));
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -819,6 +839,7 @@ int main() {
     TestGpuEngineStats();
     TestRecommend();
     TestGameDetect();
+    TestPngWriter();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();

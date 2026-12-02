@@ -7,6 +7,7 @@
 // restyled dark via owner-draw + the DarkMode_Explorer theme class.
 #include "app/MainWindow.h"
 #include "core/Recommend.h"
+#include "core/PngWriter.h"
 #include "util/Common.h"
 #include "util/Log.h"
 #include <commctrl.h>
@@ -62,8 +63,9 @@ static D2D1_RECT_F RF(const RECT& r) {
 static float MapRange(float v, float lo, float hi) { return (v - lo) / (hi - lo); }
 
 // ---------------------------------------------------------------- lifecycle --
-bool MainWindow::Create(HINSTANCE hInst) {
+bool MainWindow::Create(HINSTANCE hInst, const std::wstring& screenshotPath) {
     inst_ = hInst;
+    screenshotPath_ = screenshotPath;
 
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
@@ -136,6 +138,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         RegisterHotkeys();
         SetTimer(h, kTimerStatus, 1000, nullptr);
         SetTimer(h, kTimerDetect, 500, nullptr);
+        if (!screenshotPath_.empty()) SetTimer(h, kTimerShot, 1500, nullptr);
         ConfigureAutoStart();
         UpdateStatus();
         return 0;
@@ -154,6 +157,12 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerCount) CountTick();
         else if (wp == kTimerStatus) UpdateStatus();
         else if (wp == kTimerDetect) OnDetectTick();
+        else if (wp == kTimerShot) {
+            KillTimer(h, kTimerShot);
+            const bool ok = SaveScreenshot(screenshotPath_);
+            LOGI("UI screenshot %ls: %s", screenshotPath_.c_str(), ok ? "saved" : "FAILED");
+            PostQuitMessage(ok ? 0 : 2);
+        }
         return 0;
 
     case WM_KEYDOWN:
@@ -1014,6 +1023,43 @@ void MainWindow::ApplyRecommendedSettings() {
     if (running_ && ui_.hdrPass != hdrBefore) { StopEngine(); StartEngine(); statusText_ = msg; }
     else ApplySettingsLive();
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+bool MainWindow::SaveScreenshot(const std::wstring& path) {
+    RedrawWindow(hwnd_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return false;
+    HDC wdc = GetDC(hwnd_);
+    HDC mem = CreateCompatibleDC(wdc);
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h; bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(wdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    bool ok = false;
+    if (dib && bits) {
+        HGDIOBJ old = SelectObject(mem, dib);
+        // RENDERFULLCONTENT includes Direct2D/DirectComposition content.
+        ok = PrintWindow(hwnd_, mem, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != FALSE;
+        GdiFlush();
+        if (ok) {
+            std::vector<uint8_t> rgba(size_t(w) * h * 4);
+            const uint8_t* s = static_cast<const uint8_t*>(bits);
+            for (size_t i = 0; i < size_t(w) * h; ++i) {
+                rgba[i * 4 + 0] = s[i * 4 + 2]; rgba[i * 4 + 1] = s[i * 4 + 1];
+                rgba[i * 4 + 2] = s[i * 4 + 0]; rgba[i * 4 + 3] = 255;
+            }
+            ok = png::WriteFile(WideToUtf8(path), png::EncodeRgba(rgba.data(), uint32_t(w), uint32_t(h)));
+        }
+        SelectObject(mem, old);
+        DeleteObject(dib);
+    }
+    DeleteDC(mem);
+    ReleaseDC(hwnd_, wdc);
+    return ok;
 }
 
 void MainWindow::ConfigureAutoStart() {

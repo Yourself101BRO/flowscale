@@ -481,3 +481,14 @@ typedef short SHORT;
 inline SHORT GetKeyState(int) { return 0; }
 inline BOOL GetWindowRect(HWND, RECT*) { return FALSE; }
 inline BOOL IsIconic(HWND) { return FALSE; }
+#define PW_CLIENTONLY 0x00000001
+#define PW_RENDERFULLCONTENT 0x00000002
+inline BOOL PrintWindow(HWND, HDC, UINT) { return FALSE; }
+inline HDC GetDC(HWND) { return nullptr; }
+inline int ReleaseDC(HWND, HDC) { return 0; }
+#define RDW_INVALIDATE 0x0001
+#define RDW_UPDATENOW 0x0100
+#define RDW_ALLCHILDREN 0x0080
+inline BOOL RedrawWindow(HWND, const RECT*, HANDLE, UINT) { return FALSE; }
+inline LPWSTR GetCommandLineW() { return nullptr; }
+inline HANDLE LocalFree(HANDLE) { return nullptr; }

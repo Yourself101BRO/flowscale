@@ -6,8 +6,10 @@ namespace fs {
 
 class App {
 public:
-    int Run(HINSTANCE hInst) {
-        if (!wnd_.Create(hInst)) return 1;
+    // screenshotPath: non-empty = render the main window once, save it as PNG, exit
+    // (CI uses this for visual checks of the UI).
+    int Run(HINSTANCE hInst, const std::wstring& screenshotPath = {}) {
+        if (!wnd_.Create(hInst, screenshotPath)) return 1;
         return wnd_.Run();
     }
 

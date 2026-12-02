@@ -20,7 +20,7 @@ namespace fs {
 
 class MainWindow {
 public:
-    bool Create(HINSTANCE hInst);
+    bool Create(HINSTANCE hInst, const std::wstring& screenshotPath = {});
     int  Run();                                     // message loop
 
 private:
@@ -138,7 +138,9 @@ private:
     bool     running_ = false;
     bool     building_ = false;                          // suppress live-apply while syncing
     std::wstring statusText_ = L"Stopped";
-    static constexpr UINT_PTR kTimerStatus = 4, kTimerCount = 5, kTimerDetect = 6;
+    static constexpr UINT_PTR kTimerStatus = 4, kTimerCount = 5, kTimerDetect = 6, kTimerShot = 7;
+    std::wstring screenshotPath_;
+    bool    SaveScreenshot(const std::wstring& path);   // client area -> PNG
     AutoStarter autoStarter_;
     void    OnDetectTick();                              // automatic game detection (2 Hz)
     void    ConfigureAutoStart();

@@ -22,9 +22,19 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         return EXCEPTION_CONTINUE_SEARCH;
     });
 
-    // Single instance.
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"FlowScale.SingleInstance");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    // Command line: --ui-screenshot <file.png> renders the UI once and exits.
+    std::wstring screenshot;
+    {
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        for (int i = 1; argv && i + 1 < argc; ++i)
+            if (std::wstring(argv[i]) == L"--ui-screenshot") screenshot = argv[i + 1];
+        if (argv) LocalFree(argv);
+    }
+
+    // Single instance (not for screenshot runs).
+    HANDLE mutex = screenshot.empty() ? CreateMutexW(nullptr, TRUE, L"FlowScale.SingleInstance") : nullptr;
+    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
         MessageBoxW(nullptr, L"FlowScale is already running.", L"FlowScale", MB_ICONINFORMATION);
         return 0;
     }
@@ -42,7 +52,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     LOGI("FlowScale %s starting", FS_VERSION);
 
     fs::App app;
-    const int rc = app.Run(inst);
+    const int rc = app.Run(inst, screenshot);
 
     if (mutex) { ReleaseMutex(mutex); CloseHandle(mutex); }
     return rc;
