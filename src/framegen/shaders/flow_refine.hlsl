@@ -74,17 +74,28 @@ void main(uint3 dt : SV_DispatchThreadID)
         if (sad < seedSad) { seedSad = sad; seed = d; }
     }
 
+    // Local search around the best seed AND around zero motion. A seed's own
+    // SAD only identifies the right basin when the texture has low-frequency
+    // structure; on fine texture a seed 3 px off scores like a random one
+    // (measured: WARP, white noise, (6,3) shift). Small/no motion is the most
+    // common case in games, so its neighbourhood is always searched.
     float best = 1e9;
     int2 bestD = seed;
-    [loop]
-    for (int dy = -refineR; dy <= refineR; ++dy)
+    [unroll] for (int pass = 0; pass < 2; ++pass)
+    {
+        const int2 base = pass == 0 ? seed : int2(0, 0);
+        if (pass == 1 && all(seed == int2(0, 0))) break;
         [loop]
-        for (int dx = -refineR; dx <= refineR; ++dx)
-        {
-            const int2 d = seed + int2(dx, dy);
-            const float sad = SadBlockHalf(center, center + d);
-            if (sad < best) { best = sad; bestD = d; }
-        }
+        for (int dy = -refineR; dy <= refineR; ++dy)
+            [loop]
+            for (int dx = -refineR; dx <= refineR; ++dx)
+            {
+                const int2 d = base + int2(dx, dy);
+                const float sad = SadBlockHalf(center, center + d);
+                // Prefer the smaller vector on ties (stable static content).
+                if (sad < best || (sad == best && dot(d, d) < dot(bestD, bestD))) { best = sad; bestD = d; }
+            }
+    }
 
     // Sub-pixel parabola through the SAD neighborhood.
     const float s1 = SadBlockHalf(center, center + bestD + int2(-1, 0));
