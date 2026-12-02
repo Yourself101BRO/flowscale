@@ -31,8 +31,8 @@ float SadBlock(int2 curC, int2 prevC)   // 3x3 block SAD at quarter res (~12x12 
         for (int i = -1; i <= 1; ++i)
         {
             const int2 d = int2(i, j);
-            const int2 pc = clamp(prevC + d, int2(0, 0), int2(srcSize) / 4 - 1);
-            const int2 cc = clamp(curC + d, int2(0, 0), int2(srcSize) / 4 - 1);
+            const int2 pc = clamp(prevC + d, int2(0, 0), int2(srcSize >> 2) - 1);
+            const int2 cc = clamp(curC + d, int2(0, 0), int2(srcSize >> 2) - 1);
             sad += abs(texPrev.Load(int3(pc, 0)) - texCur.Load(int3(cc, 0)));
         }
     return sad;
@@ -43,7 +43,7 @@ void main(uint3 dt : SV_DispatchThreadID)
 {
     if (dt.x >= dstSize.x || dt.y >= dstSize.y) return;
 
-    const int2 center = int2(dt.x, dt.y) * (gridStep / 4);   // cell center at quarter res
+    const int2 center = int2(dt.x, dt.y) * int(uint(gridStep) >> 2);   // cell center at quarter res
 
     float best = 1e9;
     int2 bestD = int2(0, 0);

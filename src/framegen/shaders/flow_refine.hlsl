@@ -32,8 +32,8 @@ float SadBlockHalf(int2 curC, int2 prevC)   // 4x4 block SAD at half res (~8x8 s
         for (int i = -2; i < 2; ++i)
         {
             const int2 d = int2(i, j);
-            const int2 pc = clamp(prevC + d, int2(0, 0), int2(srcSize) / 2 - 1);
-            const int2 cc = clamp(curC + d, int2(0, 0), int2(srcSize) / 2 - 1);
+            const int2 pc = clamp(prevC + d, int2(0, 0), int2(srcSize >> 1) - 1);
+            const int2 cc = clamp(curC + d, int2(0, 0), int2(srcSize >> 1) - 1);
             sad += abs(texPrev.Load(int3(pc, 0)) - texCur.Load(int3(cc, 0)));
         }
     return sad;
@@ -44,7 +44,7 @@ void main(uint3 dt : SV_DispatchThreadID)
 {
     if (dt.x >= dstSize.x || dt.y >= dstSize.y) return;
 
-    const int2 center = int2(dt.x, dt.y) * (gridStep / 2);   // cell center at half res
+    const int2 center = int2(dt.x, dt.y) * int(uint(gridStep) >> 1);   // cell center at half res
 
     // Prior from the coarse field (nearest cell; grid resolutions match here).
     const float2 priorL = texFlowA.Load(int3(dt.x, dt.y, 0)) * 0.5;   // source px -> half-res px

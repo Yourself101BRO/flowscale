@@ -97,12 +97,18 @@ jobs:
       - name: Compile every HLSL shader (fxc cs_5_0, same compiler as runtime D3DCompile)
         shell: pwsh
         run: |
+          # Stage the exact runtime layout (<exe>\shaders\{scaling,framegen,user}) so
+          # relative #includes resolve the way they do for D3DCompile at runtime.
+          $stage = Join-Path $env:RUNNER_TEMP "shaders"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Recurse -Force src/scaling/shaders   (Join-Path $stage "scaling")
+          Copy-Item -Recurse -Force src/framegen/shaders  (Join-Path $stage "framegen")
+          Copy-Item -Recurse -Force shaders/user          (Join-Path $stage "user")
           $fail = 0
-          $shaders = Get-ChildItem -Recurse src/scaling/shaders, src/framegen/shaders, shaders/user -Filter *.hlsl
-          foreach ($f in $shaders) {
+          foreach ($f in Get-ChildItem -Recurse $stage -Filter *.hlsl) {
             & fxc /nologo /T cs_5_0 /E main /O3 /Fo NUL $f.FullName
             if ($LASTEXITCODE -ne 0) { Write-Host "::error file=$($f.FullName)::fxc failed"; $fail = 1 }
-            else { Write-Host "ok  $($f.Name)" }
+            else { Write-Host "ok  $($f.Directory.Name)/$($f.Name)" }
           }
           exit $fail
 
