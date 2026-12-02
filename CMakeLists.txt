@@ -101,6 +101,9 @@ if (WIN32)
     endif()
 
     target_compile_options(FlowScale PRIVATE /permissive- /W4 /MP /O2 /Zi /EHsc)
+    # FlowScale.rc embeds the manifest itself (RT_MANIFEST 1); a linker-generated
+    # manifest would be a duplicate resource (CVT1100 / LNK1123).
+    target_link_options(FlowScale PRIVATE /MANIFEST:NO)
     target_link_libraries(FlowScale PRIVATE
         d3d11 dxgi d3dcompiler d2d1 dwrite
         windowsapp runtimeobject

@@ -221,8 +221,8 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEMOVE: {
         const int x = short(LOWORD(lp)), y = short(HIWORD(lp));
         if (drag_) { SetSliderFromX(drag_, x); return 0; }
-        const int h = HitTest(x, y);
-        if (h != hover_) { hover_ = h; InvalidateRect(hwnd_, nullptr, FALSE); }
+        const int hot = HitTest(x, y);
+        if (hot != hover_) { hover_ = hot; InvalidateRect(hwnd_, nullptr, FALSE); }
         return 0;
     }
 
