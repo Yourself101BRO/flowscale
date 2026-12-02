@@ -12,6 +12,7 @@
 #include "../src/core/ScanoutTracker.h"
 #include "../src/core/CursorMap.h"
 #include "../src/core/HotkeyText.h"
+#include "../src/core/GpuEngineStats.h"
 
 #include <algorithm>
 #include <cmath>
@@ -668,6 +669,35 @@ static void TestHotkeyText() {
     CHECK(fs::IsSafeGlobalHotkey({ fs::Hotkey::kAlt, 0x70 }));
 }
 
+// ----------------------------------------------------- GPU engine counters --
+static void TestGpuEngineStats() {
+    fs::GpuEngineInstance g;
+    CHECK(fs::ParseGpuEngineInstance(L"pid_1234_luid_0x00000000_0x0000C3F2_phys_0_eng_3_engtype_3D", &g));
+    CHECK(g.pid == 1234 && g.luidHigh == 0 && g.luidLow == 0xC3F2 && g.eng == 3 && g.engType == L"3D");
+    CHECK(fs::ParseGpuEngineInstance(L"pid_7_luid_0x00000001_0x00012345_phys_0_eng_9_engtype_Compute_0", &g));
+    CHECK(g.luidHigh == 1 && g.luidLow == 0x12345 && g.engType == L"Compute_0");
+    CHECK(!fs::ParseGpuEngineInstance(L"_Total", &g));
+    CHECK(!fs::ParseGpuEngineInstance(L"pid_7_luid_garbage", &g));
+
+    const uint32_t me = 500, lo = 0xC3F2;
+    const std::vector<std::pair<std::wstring, double>> samples = {
+        { L"pid_100_luid_0x00000000_0x0000C3F2_phys_0_eng_0_engtype_3D", 55.0 },   // the game
+        { L"pid_500_luid_0x00000000_0x0000C3F2_phys_0_eng_0_engtype_3D", 12.0 },   // FlowScale
+        { L"pid_500_luid_0x00000000_0x0000C3F2_phys_0_eng_1_engtype_Compute_0", 20.0 },
+        { L"pid_100_luid_0x00000000_0x0000C3F2_phys_0_eng_5_engtype_Copy", 3.0 },
+        { L"pid_100_luid_0x00000000_0x00009999_phys_0_eng_0_engtype_3D", 90.0 },   // other GPU: ignored
+        { L"_Total", 99.0 },                                                          // aggregate row: ignored
+    };
+    const auto u = fs::AggregateGpuUtilization(samples, me, lo, 0);
+    CHECK(u.valid);
+    CHECK(Near(u.total, 67.0, 1e-9));      // busiest engine = 3D: 55 + 12
+    CHECK(Near(u.ours, 12.0, 1e-9));       // our share of that engine
+    // Over-subscribed counters are clamped; unknown adapter -> invalid.
+    const auto v = fs::AggregateGpuUtilization({ { L"pid_1_luid_0x00000000_0x0000C3F2_phys_0_eng_0_engtype_3D", 140.0 } }, me, lo, 0);
+    CHECK(Near(v.total, 100.0, 1e-9));
+    CHECK(!fs::AggregateGpuUtilization(samples, me, 0x1, 0).valid);
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -700,6 +730,7 @@ int main() {
     TestScanoutTracker();
     TestCursorMap();
     TestHotkeyText();
+    TestGpuEngineStats();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();

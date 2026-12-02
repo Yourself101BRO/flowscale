@@ -97,6 +97,7 @@ void Stats::Reset() {
     presentsInWindow_ = gensInWindow_ = 0;
     std::lock_guard<std::mutex> g(pubMtx_);
     published_ = HudState{};
+    gpuUtil_ = -1.f; gpuUtilOurs_ = -1.f;
 }
 
 } // namespace fs

@@ -7,6 +7,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -50,6 +51,8 @@ struct HudState {
     float gpuFlowMs = 0;      // GPU time of the per-real-frame optical-flow pass, ms
     float scanoutP50 = 0;     // capture -> scanout (vblank) latency, ms; 0 = not reported by the OS
     float displayHz = 0;      // measured refresh rate (vblank timing); 0 = not reported
+    float gpuUtil = -1;       // adapter utilisation %, all processes (Windows GPU counters); <0 = n/a
+    float gpuUtilOurs = -1;   // FlowScale's share of it
     bool  neuralActive = false;
     std::wstring fgLabel = L"Off";
     std::wstring algoLabel;
@@ -82,8 +85,16 @@ public:
 
     // ---- any thread ------------------------------------------------------
     HudState Snapshot() const {
-        std::lock_guard<std::mutex> g(pubMtx_);
-        return published_;
+        HudState h;
+        { std::lock_guard<std::mutex> g(pubMtx_); h = published_; }
+        h.gpuUtil = gpuUtil_.load(std::memory_order_relaxed);
+        h.gpuUtilOurs = gpuUtilOurs_.load(std::memory_order_relaxed);
+        return h;
+    }
+    // UI thread (GPU counters are sampled there, ~1 Hz).
+    void SetGpuUtilization(float total, float ours) {
+        gpuUtil_.store(total, std::memory_order_relaxed);
+        gpuUtilOurs_.store(ours, std::memory_order_relaxed);
     }
 
 private:
@@ -93,6 +104,7 @@ private:
     double   windowStart_ = 0.0;
     uint32_t presentsInWindow_ = 0, gensInWindow_ = 0;
 
+    std::atomic<float> gpuUtil_{ -1.f }, gpuUtilOurs_{ -1.f };
     mutable std::mutex pubMtx_;
     HudState published_;
 };

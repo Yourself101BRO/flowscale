@@ -31,6 +31,7 @@ SRCS=(
   src/gfx/CShader.cpp
   src/gfx/Hud.cpp
   src/gfx/VirtualCursor.cpp
+  src/gfx/GpuMonitor.cpp
   src/capture/WGCCapture.cpp
   src/capture/DDACapture.cpp
   src/capture/CaptureFactory.cpp

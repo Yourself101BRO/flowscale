@@ -44,6 +44,11 @@ public:
     // Present with DXGI_PRESENT_ALLOW_TEARING is possible (VRR / tearing).
     bool TearingSupported() const { return tearing_; }
 
+    LUID AdapterLuid() const {
+        DXGI_ADAPTER_DESC1 d{};
+        if (adapter_ && SUCCEEDED(adapter_->GetDesc1(&d))) return d.AdapterLuid;
+        return LUID{};
+    }
     // Adapter description for the UI / HUD.
     std::wstring AdapterName() const;
 

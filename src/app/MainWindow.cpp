@@ -1072,25 +1072,35 @@ void MainWindow::StartEngine() {
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
+    gpuMon_.Open();                        // GPU utilisation for the HUD (if counters exist)
     UpdateStatus();
 }
 
 void MainWindow::StopEngine() {
     Engine::I().Stop();
+    gpuMon_.Close();
     statusText_.clear();
     UpdateStatus();
 }
 
 void MainWindow::UpdateStatus() {
     running_ = Engine::I().Running();
+    if (running_) {
+        const GpuUtilization u = gpuMon_.Sample(Engine::I().AdapterLuid());
+        if (u.valid) Engine::I().stats.SetGpuUtilization(float(u.total), float(u.ours));
+    }
     if (countdown_ > 0) {
         statusText_ = L"Starting in " + std::to_wstring(countdown_)
                     + L" \x2014 focus the game window (click SCALE to cancel)";
     } else if (running_) {
         const HudState h = Engine::I().stats.Snapshot();
         wchar_t buf[160];
-        swprintf_s(buf, L"Running \x00B7 real %.0f fps \x00B7 out %.0f (+%.0f generated) \x00B7 p50 %.1f ms \x00B7 GPU %.2f ms",
-                   double(h.srcFps), double(h.outFps), double(h.genFps), double(h.latencyP50), double(h.gpuMs));
+        if (h.gpuUtil >= 0.f)
+            swprintf_s(buf, L"Running \x00B7 real %.0f fps \x00B7 out %.0f (+%.0f generated) \x00B7 p50 %.1f ms \x00B7 GPU %.0f%% (FlowScale %.0f%%)",
+                       double(h.srcFps), double(h.outFps), double(h.genFps), double(h.latencyP50), double(h.gpuUtil), double(h.gpuUtilOurs));
+        else
+            swprintf_s(buf, L"Running \x00B7 real %.0f fps \x00B7 out %.0f (+%.0f generated) \x00B7 p50 %.1f ms \x00B7 GPU %.2f ms",
+                       double(h.srcFps), double(h.outFps), double(h.genFps), double(h.latencyP50), double(h.gpuMs));
         statusText_ = buf;
     } else if (statusText_.rfind(L"Stopped \x2014", 0) != 0 && statusText_.rfind(L"Start failed", 0) != 0) {
         statusText_ = hotkeyWarning_.empty()

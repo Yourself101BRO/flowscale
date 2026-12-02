@@ -68,6 +68,7 @@ public:
     void RequestShaderReload() { shaderReload_.store(true, std::memory_order_relaxed); }
 
     std::wstring AdapterName() const { return dev_.AdapterName(); }
+    LUID         AdapterLuid() const { return dev_.AdapterLuid(); }
 
     static std::vector<TargetWindow> EnumerateTargets();
     static std::vector<MonitorInfo>  EnumerateMonitors();

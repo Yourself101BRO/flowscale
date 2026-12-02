@@ -9,6 +9,7 @@
 #include "core/Engine.h"
 #include "core/AppConfig.h"
 #include "core/Profile.h"
+#include "gfx/GpuMonitor.h"
 #include <d2d1_1.h>
 #include <dwrite.h>
 #include <string>
@@ -111,6 +112,7 @@ private:
     std::vector<TargetWindow> targets_;
     ProfileStore profiles_;
     AppConfig    config_;
+    GpuMonitor   gpuMon_;
     int          captureHotkey_ = -1;                    // HotkeyAction being rebound, -1 = none
     bool         hotkeyRegistered_[size_t(HotkeyAction::Count)]{};
     std::vector<std::wstring> profileNames_;             // [0] = L"Default"
