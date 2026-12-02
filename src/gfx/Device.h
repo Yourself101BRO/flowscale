@@ -2,15 +2,29 @@
 #pragma once
 #include "util/Common.h"
 #include <array>
+#include <string>
+#include <vector>
 
 namespace fs {
 
+struct AdapterInfo {
+    std::wstring key;        // stable identity: description (+ " #n" for identical GPUs)
+    std::wstring name;       // description as reported by the driver
+    uint64_t     vramBytes = 0;
+};
+
 class Device {
 public:
+    // Hardware adapters, in high-performance-first order when available.
+    static std::vector<AdapterInfo> EnumerateAdapters();
     // Creates the device on the high-performance adapter (dGPU on hybrid
     // laptops) unless `preferMinimumPower` is set. `warp` selects the WARP
     // software rasterizer (used by the GPU test suite in CI).
-    bool Init(bool debugLayer, bool preferMinimumPower = false, bool warp = false);
+    // `adapterKey` (from EnumerateAdapters) selects a specific GPU — e.g. a second
+    // GPU so FlowScale's work does not compete with the game; empty = automatic.
+    bool Init(bool debugLayer, bool preferMinimumPower = false, bool warp = false,
+              const std::wstring& adapterKey = {});
+    const std::wstring& RequestedAdapter() const { return requested_; }
     bool IsValid() const { return dev_ != nullptr; }
 
     ID3D11Device*        Dev()  const { return dev_.Get(); }
@@ -39,6 +53,7 @@ private:
     CPtr<IDXGIAdapter1>       adapter_;
     CPtr<IDXGIFactory2>       factory_;
     bool                      tearing_ = false;
+    std::wstring              requested_;
 };
 
 // GPU timestamp timer: measures the GPU time between Begin() and End() on the

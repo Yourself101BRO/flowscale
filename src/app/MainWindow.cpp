@@ -44,7 +44,7 @@ namespace lay {
     constexpr int PanelRad   = 10;
     constexpr int PanelPad   = 16;
     constexpr int FirstPanelY = 84;
-    constexpr int TargetH  = 116;
+    constexpr int TargetH  = 150;
     constexpr int ScaleH   = 228;
     constexpr int FgH      = 258;
     constexpr int OverlayH = 142;
@@ -188,6 +188,9 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         const int id = LOWORD(wp), code = HIWORD(wp);
         if (code == CBN_SELCHANGE && id == IDC_TARGET) {
             AutoMatchProfile();
+        } else if (code == CBN_SELCHANGE && id == IDC_GPU) {
+            if (!building_) { Settings s; CollectSettings(s); ui_ = s; }
+            if (running_) { StopEngine(); StartEngine(); }      // device is recreated on start
         } else if (code == CBN_SELCHANGE && id == IDC_MONITOR) {
             if (!building_) { Settings s; CollectSettings(s); ui_ = s; }
             // The output window lives on one monitor: changing it restarts output.
@@ -455,6 +458,8 @@ void MainWindow::Layout() {
                   mw - 2 * Dp(lay::PanelPad) - Dp(58) - Dp(10), Dp(26));
         MoveChild(IDC_MONITOR, mx + Dp(lay::PanelPad), p + Dp(72),
                   mw - 2 * Dp(lay::PanelPad) - Dp(58) - Dp(10), Dp(26));
+        MoveChild(IDC_GPU, mx + Dp(lay::PanelPad), p + Dp(106),
+                  mw - 2 * Dp(lay::PanelPad) - Dp(58) - Dp(10), Dp(26));
         y += Dp(lay::TargetH + lay::Gap);
     }
     {   // SCALING
@@ -521,6 +526,7 @@ void MainWindow::BuildChildren() {
     const DWORD combo = DWORD(CBS_DROPDOWNLIST) | DWORD(CBS_OWNERDRAWFIXED) | DWORD(CBS_HASSTRINGS);
     mk(L"COMBOBOX", combo | DWORD(WS_VSCROLL), IDC_TARGET);
     mk(L"COMBOBOX", combo, IDC_MONITOR);
+    mk(L"COMBOBOX", combo, IDC_GPU);
     mk(L"COMBOBOX", combo | DWORD(WS_VSCROLL), IDC_ALGO);
     mk(L"COMBOBOX", combo, IDC_SCALEMODE);
     mk(L"COMBOBOX", combo, IDC_FGMODE);
@@ -530,6 +536,7 @@ void MainWindow::BuildChildren() {
 
     RefreshUserShaders();
     RefreshMonitorList();
+    RefreshGpuList();
     for (int m = 0; m <= 3; ++m)
         ComboBox_AddString(GetDlgItem(hwnd_, IDC_SCALEMODE), Settings::ScaleModeName(ScaleMode(m)));
     for (int m = 0; m < Settings::FgChoiceCount(); ++m)
@@ -781,6 +788,10 @@ void MainWindow::SyncComboSelections() {
         for (size_t i = 0; i < monitors_.size(); ++i)
             if (!ui_.outputMonitor.empty() && _wcsicmp(monitors_[i].device.c_str(), ui_.outputMonitor.c_str()) == 0) mi = int(i) + 1;
         ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_MONITOR), mi);
+        int gi = 0;
+        for (size_t i = 0; i < adapters_.size(); ++i)
+            if (!ui_.gpuAdapter.empty() && adapters_[i].key == ui_.gpuAdapter) gi = int(i) + 1;
+        ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_GPU), gi);
     }
     ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_FGMODE), ui_.FgChoice());
     ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_QUAL), int(ui_.fgQuality));
@@ -802,6 +813,8 @@ void MainWindow::CollectSettings(Settings& s) const {
     {
         const int mi = ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_MONITOR));
         s.outputMonitor = (mi > 0 && mi - 1 < int(monitors_.size())) ? monitors_[size_t(mi - 1)].device : std::wstring{};
+        const int gi = ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_GPU));
+        s.gpuAdapter = (gi > 0 && gi - 1 < int(adapters_.size())) ? adapters_[size_t(gi - 1)].key : std::wstring{};
     }
     if (m >= 0) s.SetFgChoice(m);
     if (q >= 0) s.fgQuality = FgQuality(q);
@@ -837,6 +850,18 @@ void MainWindow::RefreshMonitorList() {
         const auto& m = monitors_[i];
         wchar_t buf[160];
         swprintf_s(buf, L"Output: display %zu  %ux%u%ls", i + 1, m.width, m.height, m.primary ? L"  (primary)" : L"");
+        ComboBox_AddString(c, buf);
+    }
+}
+
+void MainWindow::RefreshGpuList() {
+    HWND c = GetDlgItem(hwnd_, IDC_GPU);
+    ComboBox_ResetContent(c);
+    adapters_ = Device::EnumerateAdapters();
+    ComboBox_AddString(c, L"Processing GPU: automatic (fastest)");
+    for (const auto& a : adapters_) {
+        wchar_t buf[200];
+        swprintf_s(buf, L"Processing GPU: %ls (%.1f GB)", a.key.c_str(), double(a.vramBytes) / (1024.0 * 1024.0 * 1024.0));
         ComboBox_AddString(c, buf);
     }
 }

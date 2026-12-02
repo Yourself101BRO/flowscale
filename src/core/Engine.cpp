@@ -100,9 +100,9 @@ bool Engine::Start(HWND target, const Settings& s, HWND notify) {
     if (!IsWindow(target)) { startError_ = L"target window no longer exists"; return false; }
 
     try {
-        if (!dev_.IsValid() || dev_.Lost()) {
+        if (!dev_.IsValid() || dev_.Lost() || dev_.RequestedAdapter() != s.gpuAdapter) {
             dev_ = Device{};
-            if (!dev_.Init(false)) { startError_ = L"no Direct3D 11 GPU device"; return false; }
+            if (!dev_.Init(false, false, false, s.gpuAdapter)) { startError_ = L"no Direct3D 11 GPU device"; return false; }
         }
         { std::lock_guard<std::mutex> g(settingsMtx_); settings_ = s; }
         governor_.Reset(int(s.fgQuality));

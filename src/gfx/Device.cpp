@@ -26,14 +26,53 @@ static CPtr<IDXGIAdapter1> PickAdapter(bool minimumPower) {
     return {};
 }
 
-bool Device::Init(bool debugLayer, bool preferMinimumPower, bool warp) {
+// Enumerates hardware adapters (high-performance first when Factory6 exists)
+// and gives identical names a " #n" suffix so the key stays unique.
+static std::vector<std::pair<AdapterInfo, CPtr<IDXGIAdapter1>>> ListAdapters() {
+    std::vector<std::pair<AdapterInfo, CPtr<IDXGIAdapter1>>> out;
+    CPtr<IDXGIFactory1> f1;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(f1.GetAddressOf())))) return out;
+    CPtr<IDXGIFactory6> f6;
+    const bool byPref = SUCCEEDED(f1.As(&f6));
+    for (UINT i = 0; ; ++i) {
+        CPtr<IDXGIAdapter1> a;
+        const HRESULT hr = byPref
+            ? f6->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(a.GetAddressOf()))
+            : f1->EnumAdapters1(i, a.GetAddressOf());
+        if (FAILED(hr)) break;
+        DXGI_ADAPTER_DESC1 d{};
+        if (FAILED(a->GetDesc1(&d)) || (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+        AdapterInfo info;
+        info.name = d.Description;
+        info.vramBytes = uint64_t(d.DedicatedVideoMemory);
+        int same = 0;
+        for (const auto& e : out) same += e.first.name == info.name;
+        info.key = same ? info.name + L" #" + std::to_wstring(same + 1) : info.name;
+        out.push_back({ info, a });
+    }
+    return out;
+}
+
+std::vector<AdapterInfo> Device::EnumerateAdapters() {
+    std::vector<AdapterInfo> out;
+    for (auto& e : ListAdapters()) out.push_back(e.first);
+    return out;
+}
+
+bool Device::Init(bool debugLayer, bool preferMinimumPower, bool warp, const std::wstring& adapterKey) {
+    requested_ = adapterKey;
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     if (debugLayer) flags |= D3D11_CREATE_DEVICE_DEBUG;
 
     D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
     CPtr<ID3D11Device> dev; CPtr<ID3D11DeviceContext> ctx; D3D_FEATURE_LEVEL got{};
 
-    CPtr<IDXGIAdapter1> chosen = warp ? CPtr<IDXGIAdapter1>{} : PickAdapter(preferMinimumPower);
+    CPtr<IDXGIAdapter1> chosen;
+    if (!warp && !adapterKey.empty()) {
+        for (auto& e : ListAdapters()) if (e.first.key == adapterKey) { chosen = e.second; break; }
+        if (!chosen) LOGW("GPU '%ls' not found; using the automatic choice", adapterKey.c_str());
+    }
+    if (!warp && !chosen) chosen = PickAdapter(preferMinimumPower);
     const D3D_DRIVER_TYPE type = warp ? D3D_DRIVER_TYPE_WARP
                                : chosen ? D3D_DRIVER_TYPE_UNKNOWN      // explicit adapter => UNKNOWN
                                         : D3D_DRIVER_TYPE_HARDWARE;
