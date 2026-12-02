@@ -27,6 +27,7 @@
 #include "gfx/Device.h"
 #include "gfx/Hud.h"
 #include "gfx/Presenter.h"
+#include "gfx/VirtualCursor.h"
 #include "scaling/ScalerChain.h"
 
 namespace fs {
@@ -95,6 +96,7 @@ private:
     FramePacer        pacer_;
     QualityGovernor   governor_;
     GpuTimer          gpuFrame_, gpuFlow_;
+    VirtualCursor     vcursor_;
 
     CPtr<ID3D11Texture2D> realTex_;   // latest real frame at capture size/format
     uint32_t    capW_ = 0, capH_ = 0;

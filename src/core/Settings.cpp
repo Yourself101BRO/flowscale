@@ -38,6 +38,7 @@ std::string Settings::ToJson() const {
     j["tearing"]      = allowTearing;
     j["hudLock"]      = hudProtect;
     j["autoQuality"]  = autoQuality;
+    j["virtualCursor"] = virtualCursor;
     j["fpsCap"]       = fpsCap;
     j["userShader"]   = WideToUtf8(userShaderName);
     j["outputMonitor"] = WideToUtf8(outputMonitor);
@@ -77,6 +78,7 @@ void Settings::FromJson(const std::string& text) {
     if (auto v = get("tearing"); v.is_boolean())        allowTearing = v.get<bool>();
     if (auto v = get("hudLock"); v.is_boolean())        hudProtect = v.get<bool>();
     if (auto v = get("autoQuality"); v.is_boolean())    autoQuality = v.get<bool>();
+    if (auto v = get("virtualCursor"); v.is_boolean())  virtualCursor = v.get<bool>();
     if (auto v = get("fpsCap");  v.is_number_integer()) fpsCap     = std::clamp(v.get<int>(), 0, 1000);
     if (auto v = get("userShader"); v.is_string())      userShaderName = Utf8ToWide(v.get<std::string>());
     if (auto v = get("outputMonitor"); v.is_string())   outputMonitor = Utf8ToWide(v.get<std::string>());

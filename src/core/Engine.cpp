@@ -119,6 +119,13 @@ bool Engine::Start(HWND target, const Settings& s, HWND notify) {
             LOGW("HUD init failed; continuing without overlay");
 
         if (!AllocateForSource(s)) { startError_ = L"scaler: " + scaler_.StatusText(); Stop(); return false; }
+        // Experimental virtual cursor (windowed games only; full-monitor capture
+        // already shows the real cursor in the right place).
+        if (s.virtualCursor && !capture_->IsMonitor()) {
+            const ScreenRect overlay{ presenter_.OriginX() + int(outRect_.x), presenter_.OriginY() + int(outRect_.y),
+                                      int(outRect_.w), int(outRect_.h) };
+            if (!vcursor_.Start(target, overlay, capW_, capH_)) LOGW("virtual cursor could not start");
+        }
         if (!gpuFrame_.Init(dev_.Dev()) || !gpuFlow_.Init(dev_.Dev()))
             LOGW("GPU timestamp queries unavailable; GPU time not reported");
     } catch (const std::exception& e) {
@@ -148,6 +155,7 @@ void Engine::Stop() {
         presentThread_.join();
     }
     running_ = false;
+    vcursor_.Stop();                    // UI thread, after the present thread has exited
     frameGen_.Shutdown();
     fgReady_ = false;
     scaler_.Shutdown();
@@ -347,8 +355,9 @@ void Engine::PresentLoop(std::stop_token st) {
             scaler_.Process(frame);
             HudState hud;
             if (s.showHud) hud = stats.Snapshot();
+            const CursorDraw cursor = vcursor_.Update(presenter_.OriginX(), presenter_.OriginY(), capW_, capH_);
             const auto res = presenter_.Present(scaler_.Output(), outRect_, tearing,
-                                                s.showHud ? &hud : nullptr, lastRealArrival);
+                                                s.showHud ? &hud : nullptr, lastRealArrival, &cursor);
             if (presenter_.TakeScanoutSample())
                 stats.OnScanout(presenter_.Scanout().LastCaptureToScanout(), presenter_.Scanout().RefreshHz());
             gpuFrame_.End(ctx);

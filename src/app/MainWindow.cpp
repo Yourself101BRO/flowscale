@@ -47,7 +47,7 @@ namespace lay {
     constexpr int TargetH  = 116;
     constexpr int ScaleH   = 196;
     constexpr int FgH      = 258;
-    constexpr int OverlayH = 110;
+    constexpr int OverlayH = 142;
     constexpr int Gap      = 10;
 }
 
@@ -269,6 +269,10 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (hit == HIT_SW_AUTOQ) {
             ui_.autoQuality = !ui_.autoQuality;
             ApplySettingsLive();
+        } else if (hit == HIT_SW_VCURSOR) {
+            ui_.virtualCursor = !ui_.virtualCursor;
+            // Cursor hiding/confinement is set up at start: apply by restarting.
+            if (running_) { StopEngine(); StartEngine(); }
         } else if (hit >= HIT_PROFILE) {
             SelectProfile(hit - HIT_PROFILE);
         }
@@ -481,6 +485,8 @@ void MainWindow::Layout() {
         geo_.swHud = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(36),
                        mx + mw - Dp(lay::PanelPad),      p + Dp(36) + Dp(20) };
         MoveChild(IDC_FPS_CAP, mx + mw - Dp(lay::PanelPad) - Dp(70), p + Dp(68), Dp(70), Dp(22));
+        geo_.swVCursor = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(104),
+                           mx + mw - Dp(lay::PanelPad),      p + Dp(104) + Dp(20) };
         y += Dp(lay::OverlayH + lay::Gap);
     }
 
@@ -698,6 +704,9 @@ void MainWindow::PaintMain() {
         DrawSwitch(geo_.swHud, ui_.showHud, hover_ == HIT_SW_HUD);
         caption(mx + Dp(lay::PanelPad), p + Dp(70), mw - Dp(120),
                 L"Output FPS cap / Adaptive target (0 = display refresh)");
+        Txt({ mx + Dp(lay::PanelPad), p + Dp(102), geo_.swVCursor.left - Dp(10), p + Dp(124) },
+            L"Virtual cursor for windowed games (experimental)", fLabel_.Get(), pal::Text2);
+        DrawSwitch(geo_.swVCursor, ui_.virtualCursor, hover_ == HIT_SW_VCURSOR);
     }
 }
 
@@ -717,6 +726,7 @@ int MainWindow::HitTest(int x, int y) const {
     if (InR(geo_.swVrr, x, y))    return HIT_SW_VRR;
     if (InR(geo_.swHudLock, x, y)) return HIT_SW_HUDLOCK;
     if (InR(geo_.swAutoQ, x, y))  return HIT_SW_AUTOQ;
+    if (InR(geo_.swVCursor, x, y)) return HIT_SW_VCURSOR;
     RECT crc{};
     GetClientRect(hwnd_, &crc);                          // same cutoff as PaintSidebar
     for (size_t i = 0; i < geo_.profileRows.size(); ++i) {

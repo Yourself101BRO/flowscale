@@ -2,6 +2,7 @@
 #include "app/App.h"
 #include "util/Common.h"
 #include "util/Log.h"
+#include "gfx/VirtualCursor.h"
 #include <shellapi.h>
 #include <winrt/base.h>
 
@@ -14,6 +15,12 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     // DLL planting hardening: never resolve DLLs from the current directory or
     // PATH; only the exe directory (onnxruntime.dll, DirectML.dll) and System32.
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    // A crash must never leave the system cursor hidden or confined.
+    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS*) -> LONG {
+        fs::VirtualCursor::EmergencyRestore();
+        return EXCEPTION_CONTINUE_SEARCH;
+    });
 
     // Single instance.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"FlowScale.SingleInstance");

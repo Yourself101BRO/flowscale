@@ -55,6 +55,7 @@ bool Presenter::Init(Device& dev, HMONITOR monitor) {
     MONITORINFO mi{ sizeof(mi) };
     if (!GetMonitorInfoW(monitor, &mi)) { LOGE("GetMonitorInfo failed"); return false; }
     const LONG mx = mi.rcMonitor.left,  my = mi.rcMonitor.top;
+    originX_ = int(mx); originY_ = int(my);
     width_  = static_cast<uint32_t>(mi.rcMonitor.right - mx);
     height_ = static_cast<uint32_t>(mi.rcMonitor.bottom - my);
     refreshHz_ = QueryRefreshHz(monitor);
@@ -118,7 +119,8 @@ void Presenter::WaitSwapchain(DWORD timeoutMs) {
 }
 
 Presenter::Result Presenter::Present(ID3D11Texture2D* content, const OutRect& dst,
-                                     bool tearing, const HudState* hud, double arrivalTime) {
+                                     bool tearing, const HudState* hud, double arrivalTime,
+                                     const CursorDraw* cursor) {
     if (!swap_ || !content) return Result::Ok;
     ID3D11DeviceContext* ctx = dev_->Ctx();
 
@@ -127,7 +129,7 @@ Presenter::Result Presenter::Present(ID3D11Texture2D* content, const OutRect& ds
     ctx->ClearRenderTargetView(rtv_.Get(), black);
     const D3D11_BOX box{ 0, 0, 0, dst.w, dst.h, 1 };
     ctx->CopySubresourceRegion(backbuf_.Get(), 0, dst.x, dst.y, 0, content, 0, &box);
-    if (hud_ && hud) hud_->Draw(backbuf_.Get(), *hud);
+    if (hud_ && (hud || (cursor && cursor->visible))) hud_->Draw(backbuf_.Get(), hud, cursor);
 
     const bool tear = tearing && tearingCap_;
     const double submit = Timer::Now();

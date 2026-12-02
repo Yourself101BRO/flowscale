@@ -4,6 +4,7 @@
 #include <dwrite.h>
 #include "gfx/Device.h"
 #include "core/Stats.h"
+#include "gfx/VirtualCursor.h"
 
 namespace fs {
 
@@ -14,7 +15,9 @@ public:
     void Resize(uint32_t width, uint32_t height, ID3D11Texture2D* backbuffer);
 
     // Draws the HUD onto `target` (the backbuffer). Cheap enough to call every frame.
-    void Draw(ID3D11Texture2D* target, const HudState& s);
+    void Draw(ID3D11Texture2D* target, const HudState& s) { Draw(target, &s, nullptr); }
+    // Draws the stats pill (if `s`) and the virtual cursor (if `cursor` is visible).
+    void Draw(ID3D11Texture2D* target, const HudState* s, const CursorDraw* cursor);
 
 private:
     void EnsureBitmap(ID3D11Texture2D* backbuffer);
@@ -27,6 +30,9 @@ private:
     CPtr<ID2D1DeviceContext>  ctx_;
     CPtr<ID2D1Bitmap1>        bitmap_;
     ID3D11Texture2D*          bitmapFor_ = nullptr;   // identity of the wrapped back buffer (not owned)
+    CPtr<ID2D1Bitmap>         cursorBmp_;
+    uintptr_t                 cursorBmpId_ = 0;
+    void DrawStats(const HudState& s);
     CPtr<IDWriteFactory>      dwrite_;
     CPtr<IDWriteTextFormat>   fmtBig_, fmtSmall_, fmtTiny_;
     CPtr<ID2D1SolidColorBrush> brushWhite_, brushAccent_, brushLabel_, brushBg_;

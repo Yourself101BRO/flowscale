@@ -79,7 +79,19 @@ struct ID2D1Bitmap : ID2D1Image {};
 struct ID2D1Bitmap1 : ID2D1Bitmap {};
 struct ID2D1Brush : ID2D1Resource {};
 struct ID2D1SolidColorBrush : ID2D1Brush {};
+typedef enum D2D1_BITMAP_INTERPOLATION_MODE {
+    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR = 0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR = 1,
+} D2D1_BITMAP_INTERPOLATION_MODE;
 struct ID2D1RenderTarget : IUnknown {
+    virtual HRESULT CreateBitmap(D2D1_SIZE_U size, const void* srcData, UINT32 pitch,
+                                 const D2D1_BITMAP_PROPERTIES& bitmapProperties, ID2D1Bitmap** bitmap) {
+        (void)size; (void)srcData; (void)pitch; (void)bitmapProperties; (void)bitmap; return E_NOTIMPL;
+    }
+    virtual void DrawBitmap(ID2D1Bitmap* bitmap, const D2D1_RECT_F& destinationRectangle, FLOAT opacity = 1.0f,
+                            D2D1_BITMAP_INTERPOLATION_MODE interpolationMode = D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                            const D2D1_RECT_F* sourceRectangle = nullptr) {
+        (void)bitmap; (void)destinationRectangle; (void)opacity; (void)interpolationMode; (void)sourceRectangle;
+    }
     virtual HRESULT CreateSolidColorBrush(const D2D1_COLOR_F& color, ID2D1SolidColorBrush** brush) {
         (void)color; (void)brush; return E_NOTIMPL;
     }
@@ -163,6 +175,10 @@ inline D2D1_PIXEL_FORMAT PixelFormat(DXGI_FORMAT dxgiFormat = DXGI_FORMAT_UNKNOW
     D2D1_PIXEL_FORMAT pf; pf.format = dxgiFormat; pf.alphaMode = alphaMode; return pf;
 }
 
+inline D2D1_BITMAP_PROPERTIES BitmapProperties(const D2D1_PIXEL_FORMAT& pixelFormat = PixelFormat(),
+                                               FLOAT dpiX = 96.0f, FLOAT dpiY = 96.0f) {
+    return D2D1_BITMAP_PROPERTIES{ pixelFormat, dpiX, dpiY };
+}
 inline D2D1_BITMAP_PROPERTIES1 BitmapProperties1(D2D1_BITMAP_OPTIONS bitmapOptions = D2D1_BITMAP_OPTIONS_NONE,
                                                  const D2D1_PIXEL_FORMAT& pixelFormat = PixelFormat(),
                                                  FLOAT dpiX = 96.0f, FLOAT dpiY = 96.0f) {

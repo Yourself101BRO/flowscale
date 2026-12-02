@@ -24,6 +24,7 @@ set(FS_APP_SRC
     src/gfx/Presenter.cpp
     src/gfx/CShader.cpp
     src/gfx/Hud.cpp
+    src/gfx/VirtualCursor.cpp
     src/capture/WGCCapture.cpp
     src/capture/DDACapture.cpp
     src/capture/CaptureFactory.cpp
@@ -109,7 +110,7 @@ if (WIN32)
         d3d11 dxgi d3dcompiler d2d1 dwrite
         windowsapp runtimeobject
         user32 gdi32 shell32 advapi32 ole32
-        comctl32 dwmapi psapi shlwapi uxtheme
+        comctl32 dwmapi psapi shlwapi uxtheme Magnification
     )
 
     find_package(nlohmann_json CONFIG REQUIRED)

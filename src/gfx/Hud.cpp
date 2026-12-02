@@ -63,13 +63,36 @@ void Hud::EnsureBitmap(ID3D11Texture2D* backbuffer) {
     bitmapFor_ = backbuffer;
 }
 
-void Hud::Draw(ID3D11Texture2D* target, const HudState& s) {
+void Hud::Draw(ID3D11Texture2D* target, const HudState* s, const CursorDraw* cursor) {
+    const bool drawCursor = cursor && cursor->visible && cursor->sprite && cursor->sprite->w;
+    if (!s && !drawCursor) return;
     EnsureBitmap(target);
     if (!bitmap_) return;
-
     ctx_->SetTarget(bitmap_.Get());
     ctx_->BeginDraw();
+    if (s) DrawStats(*s);
+    if (drawCursor) {
+        const CursorSprite& sp = *cursor->sprite;
+        if (!cursorBmp_ || cursorBmpId_ != sp.id) {
+            cursorBmp_.Reset();
+            const D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            if (SUCCEEDED(ctx_->CreateBitmap(D2D1_SIZE_U{ sp.w, sp.h }, sp.bgra.data(), sp.w * 4, bp,
+                                             cursorBmp_.GetAddressOf())))
+                cursorBmpId_ = sp.id;
+        }
+        if (cursorBmp_) {
+            const D2D1_RECT_F r{ cursor->x, cursor->y, cursor->x + float(sp.w) * cursor->scale,
+                                 cursor->y + float(sp.h) * cursor->scale };
+            // Nearest keeps cursor pixel art crisp at integer-ish scales.
+            ctx_->DrawBitmap(cursorBmp_.Get(), r, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        }
+    }
+    ctx_->EndDraw();
+    ctx_->SetTarget(nullptr);
+}
 
+void Hud::DrawStats(const HudState& s) {
     // Translucent pill: REAL fps (what the game renders) and GENERATED fps
     // side by side, then output / latency / pacing / GPU cost lines.
     const D2D1_ROUNDED_RECT pill = { { 8.f, 8.f, 372.f, 128.f }, 12.f, 12.f };
@@ -106,9 +129,6 @@ void Hud::Draw(ID3D11Texture2D* target, const HudState& s) {
     swprintf_s(sub, L"frame %.2f \x00B1 %.2f ms   GPU %.2f ms/frame + %.2f ms flow",
                double(s.frameTimeMs), double(s.pacingJitterMs), double(s.gpuMs), double(s.gpuFlowMs));
     ctx_->DrawTextW(sub, UINT32(wcslen(sub)), fmtSmall_.Get(), rSub2, brushLabel_.Get());
-
-    ctx_->EndDraw();
-    ctx_->SetTarget(nullptr);
 }
 
 void Hud::Resize(uint32_t width, uint32_t height, ID3D11Texture2D* backbuffer) {
@@ -117,6 +137,7 @@ void Hud::Resize(uint32_t width, uint32_t height, ID3D11Texture2D* backbuffer) {
 }
 
 void Hud::Shutdown() {
+    cursorBmp_.Reset(); cursorBmpId_ = 0;
     bitmap_.Reset(); bitmapFor_ = nullptr; brushBg_.Reset(); ctx_.Reset(); d2dDev_.Reset(); factory_.Reset();
     fmtBig_.Reset(); fmtSmall_.Reset(); fmtTiny_.Reset(); dwrite_.Reset();
     brushWhite_.Reset(); brushAccent_.Reset(); brushLabel_.Reset();

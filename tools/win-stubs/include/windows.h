@@ -438,3 +438,32 @@ typedef RECT* LPRECT;
 #define MONITORINFOF_PRIMARY 0x00000001
 typedef BOOL (*MONITORENUMPROC)(HMONITOR, HDC, LPRECT, LPARAM);
 inline BOOL EnumDisplayMonitors(HDC, const RECT*, MONITORENUMPROC, LPARAM) { return FALSE; }
+// ---- cursor / GDI (virtual cursor) — real signatures
+typedef HANDLE HBITMAP;
+typedef HANDLE HGDIOBJ;
+struct CURSORINFO { DWORD cbSize; DWORD flags; HCURSOR hCursor; POINT ptScreenPos; };
+#define CURSOR_SHOWING 0x00000001
+struct ICONINFO { BOOL fIcon; DWORD xHotspot; DWORD yHotspot; HBITMAP hbmMask; HBITMAP hbmColor; };
+struct BITMAP { LONG bmType; LONG bmWidth; LONG bmHeight; LONG bmWidthBytes; WORD bmPlanes; WORD bmBitsPixel; LPVOID bmBits; };
+struct BITMAPINFOHEADER { DWORD biSize; LONG biWidth; LONG biHeight; WORD biPlanes; WORD biBitCount; DWORD biCompression;
+                          DWORD biSizeImage; LONG biXPelsPerMeter; LONG biYPelsPerMeter; DWORD biClrUsed; DWORD biClrImportant; };
+struct RGBQUAD { BYTE rgbBlue, rgbGreen, rgbRed, rgbReserved; };
+struct BITMAPINFO { BITMAPINFOHEADER bmiHeader; RGBQUAD bmiColors[1]; };
+#define BI_RGB 0L
+#define DIB_RGB_COLORS 0
+#define DI_NORMAL 0x0003
+inline BOOL GetCursorInfo(CURSORINFO*) { return FALSE; }
+inline BOOL GetIconInfo(HICON, ICONINFO*) { return FALSE; }
+inline int GetObjectW(HANDLE, int, LPVOID) { return 0; }
+inline HDC CreateCompatibleDC(HDC) { return nullptr; }
+inline BOOL DeleteDC(HDC) { return FALSE; }
+inline HBITMAP CreateDIBSection(HDC, const BITMAPINFO*, UINT, void**, HANDLE, DWORD) { return nullptr; }
+inline HGDIOBJ SelectObject(HDC, HGDIOBJ) { return nullptr; }
+inline BOOL DrawIconEx(HDC, int, int, HICON, int, int, UINT, HBRUSH, UINT) { return FALSE; }
+inline BOOL GdiFlush() { return TRUE; }
+inline BOOL ClipCursor(const RECT*) { return FALSE; }
+inline BOOL SetCursorPos(int, int) { return FALSE; }
+struct EXCEPTION_POINTERS;
+typedef LONG (*LPTOP_LEVEL_EXCEPTION_FILTER)(EXCEPTION_POINTERS*);
+#define EXCEPTION_CONTINUE_SEARCH 0
+inline LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER) { return nullptr; }

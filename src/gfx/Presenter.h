@@ -34,7 +34,9 @@ public:
     // `arrivalTime`: capture time of the newest real frame in this image
     // (Timer::Now() epoch), used for capture -> scanout latency.
     Result Present(ID3D11Texture2D* content, const OutRect& dst, bool tearing, const HudState* hud,
-                   double arrivalTime = 0.0);
+                   double arrivalTime = 0.0, const CursorDraw* cursor = nullptr);
+    int OriginX() const { return originX_; }      // output monitor's top-left in screen px
+    int OriginY() const { return originY_; }
 
     // Scanout feedback (DXGI frame statistics); values are 0 / <0 until the OS
     // reports statistics for this swap chain.
@@ -58,6 +60,7 @@ private:
     Device*  dev_ = nullptr;
     HWND     hwnd_ = nullptr;
     uint32_t width_ = 0, height_ = 0;
+    int      originX_ = 0, originY_ = 0;
     double   refreshHz_ = 60.0;
     ScanoutTracker scanout_;
     bool     scanoutNew_ = false;

@@ -10,6 +10,7 @@
 #include "../src/core/ScaleMath.h"
 #include "../src/core/QualityGovernor.h"
 #include "../src/core/ScanoutTracker.h"
+#include "../src/core/CursorMap.h"
 
 #include <algorithm>
 #include <cmath>
@@ -601,6 +602,40 @@ static void TestScanoutTracker() {
     CHECK(!t2.OnFrameStatistics(7, 10, 1.0));
 }
 
+// ------------------------------------------------------------- cursor map --
+static void TestCursorMap() {
+    // 1280x720 game client at screen (300, 200); output 2560x1440 at (0, 80) on a
+    // 2560x1600 monitor whose origin is (-2560, 0) (monitor left of primary).
+    const fs::ScreenRect src{ 300, 200, 1280, 720 }, out{ -2560, 80, 2560, 1440 };
+    const fs::CursorMap m(src, out);
+    CHECK(m.Valid());
+    int ox, oy, sx, sy;
+    m.SourceToOverlay(300, 200, &ox, &oy);                // top-left pixel -> top-left 2x2 block
+    CHECK(ox == -2560 + 1 && oy == 81);
+    m.SourceToOverlay(300 + 1279, 200 + 719, &ox, &oy);   // bottom-right
+    CHECK(ox == -2560 + 2559 && oy == 80 + 1439);
+    m.SourceToOverlay(-5000, 99999, &ox, &oy);            // outside: clamped into the output
+    CHECK(out.Contains(ox, oy));
+    // Round trip at every 7th pixel: overlay(source(p)) -> source == p.
+    int bad = 0;
+    for (int y = 0; y < 720; y += 7) for (int x = 0; x < 1280; x += 7) {
+        m.SourceToOverlay(300 + x, 200 + y, &ox, &oy);
+        m.OverlayToSource(ox, oy, &sx, &sy);
+        bad += (sx != 300 + x || sy != 200 + y);
+    }
+    CHECK(bad == 0);
+    // Non-integer scale (1600x900 -> 2560x1440 = 1.6x) keeps the round trip exact too.
+    const fs::CursorMap m2({ 0, 0, 1600, 900 }, { 0, 0, 2560, 1440 });
+    bad = 0;
+    for (int y = 0; y < 900; y += 3) for (int x = 0; x < 1600; x += 3) {
+        m2.SourceToOverlay(x, y, &ox, &oy); m2.OverlayToSource(ox, oy, &sx, &sy);
+        bad += (sx != x || sy != y);
+    }
+    CHECK(bad == 0);
+    CHECK(Near(m2.ScaleX(), 1.6, 1e-12));
+    CHECK(!fs::CursorMap({ 0, 0, 0, 10 }, out).Valid());
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -631,6 +666,7 @@ int main() {
     TestOutputRect();
     TestQualityGovernor();
     TestScanoutTracker();
+    TestCursorMap();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();
