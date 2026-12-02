@@ -127,7 +127,7 @@ void Hud::DrawStats(const HudState& s) {
                    double(s.outFps), double(s.latencyP50), double(s.latencyP95));
     ctx_->DrawTextW(sub, UINT32(wcslen(sub)), fmtSmall_.Get(), rSub1, brushLabel_.Get());
     if (s.gpuUtil >= 0.f)
-        swprintf_s(sub, L"frame %.2f \x00B1 %.2f ms   GPU %.0f%% (FlowScale %.0f%%, %.2f+%.2f ms)",
+        swprintf_s(sub, L"frame %.2f \x00B1 %.2f ms   GPU %.0f%% (this app %.0f%%, %.2f+%.2f ms)",
                    double(s.frameTimeMs), double(s.pacingJitterMs), double(s.gpuUtil), double(s.gpuUtilOurs),
                    double(s.gpuMs), double(s.gpuFlowMs));
     else

@@ -20,6 +20,7 @@ set(FS_APP_SRC
     src/app/main.cpp
     src/app/App.cpp
     src/app/MainWindow.cpp
+    src/app/MainWindowUi.cpp
     src/core/Engine.cpp
     src/gfx/Device.cpp
     src/gfx/Presenter.cpp
@@ -44,6 +45,8 @@ if (WIN32)
 
     # Embedded comctl32-v6 manifest (themed dark native controls) + version info.
     target_sources(FlowScale PRIVATE src/app/FlowScale.rc)
+    # Product name on disk: LossfulShrinking.exe (the CMake target keeps its internal name).
+    set_target_properties(FlowScale PROPERTIES OUTPUT_NAME "LossfulShrinking")
 
     # Sources include their headers as "mod/Header.h" relative to src/.
     target_include_directories(FlowScale PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -112,7 +115,7 @@ if (WIN32)
         d3d11 dxgi d3dcompiler d2d1 dwrite
         windowsapp runtimeobject
         user32 gdi32 shell32 advapi32 ole32
-        comctl32 dwmapi psapi shlwapi uxtheme Magnification pdh
+        comctl32 comdlg32 dwmapi psapi shlwapi uxtheme Magnification pdh windowscodecs
     )
 
     find_package(nlohmann_json CONFIG REQUIRED)

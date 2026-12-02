@@ -25,6 +25,7 @@ SRCS=(
   src/app/main.cpp
   src/app/App.cpp
   src/app/MainWindow.cpp
+  src/app/MainWindowUi.cpp
   src/core/Engine.cpp
   src/gfx/Device.cpp
   src/gfx/Presenter.cpp

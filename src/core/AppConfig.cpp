@@ -29,6 +29,10 @@ std::string AppConfig::ToJson() const {
     j["autoStartProfiled"] = autoStartProfiled;
     j["autoStartFullscreen"] = autoStartFullscreen;
     j["autoStartDelaySec"] = autoStartDelaySec;
+    j["theme"] = theme;
+    j["windowW"] = windowW;
+    j["windowH"] = windowH;
+    j["lastProfile"] = WideToUtf8(lastProfile);
     return j.dump(2);
 }
 
@@ -50,6 +54,13 @@ void AppConfig::FromJson(const std::string& text) {
     if (const auto it = j.find("autoStartFullscreen"); it != j.end() && it->is_boolean()) autoStartFullscreen = it->get<bool>();
     if (const auto it = j.find("autoStartDelaySec"); it != j.end() && it->is_number_integer())
         autoStartDelaySec = std::clamp(it->get<int>(), 0, 30);
+    if (const auto it = j.find("theme"); it != j.end() && it->is_number_integer()) theme = std::clamp(it->get<int>(), 0, 2);
+    if (const auto it = j.find("windowW"); it != j.end() && it->is_number_integer()) windowW = std::clamp(it->get<int>(), 0, 16384);
+    if (const auto it = j.find("windowH"); it != j.end() && it->is_number_integer()) windowH = std::clamp(it->get<int>(), 0, 16384);
+    if (const auto it = j.find("lastProfile"); it != j.end() && it->is_string()) {
+        lastProfile = Utf8ToWide(it->get<std::string>());
+        if (lastProfile.size() > 128) lastProfile.clear();
+    }
 }
 
 void AppConfig::Load() {

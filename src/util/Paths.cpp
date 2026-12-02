@@ -1,5 +1,6 @@
-// FlowScale — process paths + UTF-8/UTF-16 helpers (shared by the app and the GPU tests).
+// Process paths + UTF-8/UTF-16 helpers (shared by the app and the GPU tests).
 #include "util/Common.h"
+#include "util/Brand.h"
 #include <shlobj.h>
 
 #pragma comment(lib, "shell32.lib")
@@ -13,7 +14,12 @@ struct Paths {
     Paths() {
         wchar_t base[MAX_PATH]{};
         if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, base))) {
-            appData = std::wstring(base) + L"\\FlowScale";
+            appData = std::wstring(base) + L"\\" + brand::kDataDir;
+            // First start after the rename: move the old settings folder over.
+            const std::wstring legacy = std::wstring(base) + L"\\" + brand::kLegacyDataDir;
+            if (GetFileAttributesW(appData.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesW(legacy.c_str()) != INVALID_FILE_ATTRIBUTES)
+                MoveFileW(legacy.c_str(), appData.c_str());
             CreateDirectoryW(appData.c_str(), nullptr);
         }
         wchar_t exe[MAX_PATH]{};

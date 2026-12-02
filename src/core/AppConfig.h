@@ -1,5 +1,5 @@
-// FlowScale — application configuration persisted across runs
-// (%LOCALAPPDATA%\FlowScale\config.json): the "Default" profile's settings,
+// Application configuration persisted across runs
+// (%LOCALAPPDATA%\LossfulShrinking\config.json): the "Default" profile's settings,
 // the global shortcuts and the automatic game detection options.
 // Per-game profiles live separately in profiles.json (ProfileStore).
 #pragma once
@@ -26,6 +26,10 @@ struct AppConfig {
     bool autoStartProfiled = false;      // games that have a saved profile
     bool autoStartFullscreen = false;    // any borderless/fullscreen app not on the deny list
     int  autoStartDelaySec = 3;          // grace period before starting (focus switches cancel it)
+    // Interface.
+    int          theme = 0;              // 0 = follow Windows, 1 = dark, 2 = light
+    int          windowW = 0, windowH = 0;   // last client size (logical px); 0 = default
+    std::wstring lastProfile;            // selected profile at exit ("" = Default)
 
     static const wchar_t* ActionName(HotkeyAction a);
 

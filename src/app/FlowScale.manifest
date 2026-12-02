@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="0.1.0.0" processorArchitecture="*" name="FlowScale" type="win32"/>
+  <assemblyIdentity version="0.1.0.0" processorArchitecture="*" name="LossfulShrinking" type="win32"/>
   <description>FlowScale — lossless scaling and frame generation</description>
 
   <!-- Common Controls v6: themed combos/edit; enables the DarkMode_Explorer

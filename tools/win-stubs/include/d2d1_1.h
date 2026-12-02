@@ -27,8 +27,12 @@ typedef enum D2D1_DEVICE_CONTEXT_OPTIONS {
 } D2D1_DEVICE_CONTEXT_OPTIONS;
 
 typedef enum D2D1_PRESENT_OPTIONS { D2D1_PRESENT_OPTIONS_NONE = 0 } D2D1_PRESENT_OPTIONS;
-typedef enum D2D1_ANTIALIAS_MODE { D2D1_ANTIALIAS_MODE_PER_PRIMITIVE = 0 } D2D1_ANTIALIAS_MODE;
-typedef enum D2D1_TEXT_ANTIALIAS_MODE { D2D1_TEXT_ANTIALIAS_MODE_DEFAULT = 0 } D2D1_TEXT_ANTIALIAS_MODE;
+typedef enum D2D1_ANTIALIAS_MODE { D2D1_ANTIALIAS_MODE_PER_PRIMITIVE = 0, D2D1_ANTIALIAS_MODE_ALIASED = 1 } D2D1_ANTIALIAS_MODE;
+typedef enum D2D1_TEXT_ANTIALIAS_MODE {
+    D2D1_TEXT_ANTIALIAS_MODE_DEFAULT = 0, D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE = 1,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE = 2, D2D1_TEXT_ANTIALIAS_MODE_ALIASED = 3,
+} D2D1_TEXT_ANTIALIAS_MODE;
+#define D2DERR_RECREATE_TARGET ((HRESULT)0x8899000CL)
 
 typedef struct D2D1_PIXEL_FORMAT {
     DXGI_FORMAT format; D2D1_ALPHA_MODE alphaMode;
@@ -101,7 +105,17 @@ struct ID2D1RenderTarget : IUnknown {
                            D2D1_ANTIALIAS_MODE = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) {
         (void)string; (void)stringLength; (void)textFormat; (void)layoutRect; (void)foregroundBrush;
     }
+    virtual void FillRectangle(const D2D1_RECT_F& rect, ID2D1Brush* brush) { (void)rect; (void)brush; }
     virtual void FillRoundedRectangle(const D2D1_ROUNDED_RECT& rect, ID2D1Brush* brush) { (void)rect; (void)brush; }
+    virtual void DrawEllipse(const D2D1_ELLIPSE& ellipse, ID2D1Brush* brush, FLOAT strokeWidth = 1.f,
+                             void* strokeStyle = nullptr) {
+        (void)ellipse; (void)brush; (void)strokeWidth; (void)strokeStyle;
+    }
+    virtual void PushAxisAlignedClip(const D2D1_RECT_F& clipRect, D2D1_ANTIALIAS_MODE antialiasMode) {
+        (void)clipRect; (void)antialiasMode;
+    }
+    virtual void PopAxisAlignedClip() {}
+    virtual void SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE textAntialiasMode) { (void)textAntialiasMode; }
     virtual void DrawRoundedRectangle(const D2D1_ROUNDED_RECT& rect, ID2D1Brush* brush, FLOAT strokeWidth = 1.f) {
         (void)rect; (void)brush; (void)strokeWidth;
     }
@@ -129,6 +143,11 @@ struct ID2D1Factory : IUnknown {
                                            ID2D1HwndRenderTarget** hwndRenderTarget) {
         (void)renderTargetProperties; (void)hwndRenderTargetProperties; (void)hwndRenderTarget;
         return E_NOTIMPL;
+    }
+    virtual HRESULT CreateWicBitmapRenderTarget(struct IWICBitmap* target,
+                                                const D2D1_RENDER_TARGET_PROPERTIES& renderTargetProperties,
+                                                ID2D1RenderTarget** renderTarget) {
+        (void)target; (void)renderTargetProperties; (void)renderTarget; return E_NOTIMPL;
     }
 };
 // Factory1 is what Hud stores (needed for CreateDevice on a DXGI device and

@@ -12,3 +12,5 @@
 enum : UINT { CB_ADDSTRING_ = 0x0143, CB_DELETESTRING_ = 0x0144, CB_RESETCONTENT_ = 0x014B,
               CB_GETCURSEL_ = 0x0147, CB_SETCURSEL_ = 0x014E, CB_GETCOUNT_ = 0x0146,
               CB_GETLBTEXT_ = 0x0148, CB_GETLBTEXTLEN_ = 0x0149 };
+#define GET_X_LPARAM(lp) ((int)(short)LOWORD(lp))
+#define GET_Y_LPARAM(lp) ((int)(short)HIWORD(lp))

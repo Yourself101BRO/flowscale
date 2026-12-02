@@ -497,3 +497,62 @@ inline HANDLE LocalFree(HANDLE) { return nullptr; }
 inline BOOL InflateRect(RECT*, int, int) { return FALSE; }
 struct SYSTEMTIME { WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds; };
 inline void GetLocalTime(SYSTEMTIME* st) { if (st) *st = SYSTEMTIME{}; }
+
+// ---- Lossful Shrinking UI (registry, clipboard, input, DPI-aware sizing) ----
+typedef HANDLE HKEY;
+typedef LONG   LSTATUS;
+#define HKEY_CURRENT_USER ((HKEY)(ULONG_PTR)((LONG)0x80000001))
+#define REG_SZ    1
+#define REG_DWORD 4
+#define RRF_RT_REG_SZ    0x00000002
+#define RRF_RT_REG_DWORD 0x00000010
+#ifndef ERROR_SUCCESS
+#define ERROR_SUCCESS 0L
+#endif
+inline LSTATUS RegGetValueW(HKEY, LPCWSTR, LPCWSTR, DWORD, DWORD*, void*, DWORD*) { return 2; }
+inline LSTATUS RegSetKeyValueW(HKEY, LPCWSTR, LPCWSTR, DWORD, const void*, DWORD) { return 0; }
+inline LSTATUS RegDeleteKeyValueW(HKEY, LPCWSTR, LPCWSTR) { return 0; }
+
+inline BOOL AdjustWindowRectExForDpi(RECT*, DWORD, BOOL, DWORD, UINT) { return FALSE; }
+struct MINMAXINFO { POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; };
+#define WM_GETMINMAXINFO 0x0024
+#define WM_SETTINGCHANGE 0x001A
+#define WM_DPICHANGED    0x02E0
+#define WM_MOUSEWHEEL    0x020A
+#define WM_MOUSELEAVE    0x02A3
+#define WHEEL_DELTA      120
+#define GET_WHEEL_DELTA_WPARAM(wParam) ((short)HIWORD(wParam))
+#define MK_LBUTTON       0x0001
+#define TME_LEAVE        0x00000002
+struct TRACKMOUSEEVENT { DWORD cbSize; DWORD dwFlags; HWND hwndTrack; DWORD dwHoverTime; };
+inline BOOL TrackMouseEvent(TRACKMOUSEEVENT*) { return FALSE; }
+inline HWND GetCapture() { return nullptr; }
+#define IDC_IBEAM MAKEINTRESOURCEW(32513)
+struct PAINTSTRUCT { HDC hdc; BOOL fErase; RECT rcPaint; BOOL fRestore; BOOL fIncUpdate; BYTE rgbReserved[32]; };
+inline HDC BeginPaint(HWND, PAINTSTRUCT*) { return nullptr; }
+inline BOOL EndPaint(HWND, const PAINTSTRUCT*) { return TRUE; }
+struct WINDOWPLACEMENT { UINT length; UINT flags; UINT showCmd; POINT ptMinPosition; POINT ptMaxPosition; RECT rcNormalPosition; RECT rcDevice; };
+inline BOOL GetWindowPlacement(HWND, WINDOWPLACEMENT*) { return FALSE; }
+#define MONITOR_DEFAULTTOPRIMARY 0x00000001
+inline HMONITOR MonitorFromPoint(POINT, DWORD) { return nullptr; }
+#define CF_UNICODETEXT 13
+inline BOOL OpenClipboard(HWND) { return FALSE; }
+inline HANDLE GetClipboardData(UINT) { return nullptr; }
+inline BOOL CloseClipboard() { return TRUE; }
+inline void* GlobalLock(HGLOBAL) { return nullptr; }
+inline BOOL GlobalUnlock(HGLOBAL) { return TRUE; }
+inline BOOL MoveFileW(LPCWSTR, LPCWSTR) { return FALSE; }
+#define VK_TAB    0x09
+#define VK_RETURN 0x0D
+#define VK_SPACE  0x20
+#define VK_END    0x23
+#define VK_HOME   0x24
+#define VK_LEFT   0x25
+#define VK_UP     0x26
+#define VK_RIGHT  0x27
+#define VK_DOWN   0x28
+#define VK_DELETE 0x2E
+// COM activation
+typedef const GUID& REFCLSID;
+#define CLSCTX_INPROC_SERVER 0x1
+inline HRESULT CoCreateInstance(REFCLSID, struct IUnknown*, DWORD, REFIID, void**) { return E_NOTIMPL; }

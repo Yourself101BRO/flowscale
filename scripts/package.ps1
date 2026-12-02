@@ -1,8 +1,8 @@
-# Collects a distributable FlowScale folder and zips it.
+# Collects a distributable Lossful Shrinking folder and zips it.
 #   powershell -ExecutionPolicy Bypass -File scripts\package.ps1 `
-#       -BuildDir build\Release -Name FlowScale-win64 [-OutDir dist]
+#       -BuildDir build\Release -Name LossfulShrinking-win64 [-OutDir dist]
 # Expects CMake to have already copied shaders\ (+ models\ for the neural build)
-# next to FlowScale.exe in -BuildDir.
+# next to LossfulShrinking.exe in -BuildDir.
 param(
     [Parameter(Mandatory = $true)][string]$BuildDir,
     [Parameter(Mandatory = $true)][string]$Name,
@@ -11,8 +11,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $PSScriptRoot
-$exe  = Join-Path $BuildDir "FlowScale.exe"
-if (-not (Test-Path $exe)) { Write-Error "FlowScale.exe not found in '$BuildDir' -- build first." }
+$exe  = Join-Path $BuildDir "LossfulShrinking.exe"
+if (-not (Test-Path $exe)) { Write-Error "LossfulShrinking.exe not found in '$BuildDir' -- build first." }
 
 $stage = Join-Path $env:TEMP "$Name-stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

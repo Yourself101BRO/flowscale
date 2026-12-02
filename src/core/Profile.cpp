@@ -36,6 +36,7 @@ void ProfileStore::Load() {
         if (p.name.empty() || p.name.size() > 128) continue;
         p.matchExe   = str(e, "matchExe");
         p.matchTitle = str(e, "matchTitle");
+        if (const auto it = e.find("autoScale"); it != e.end() && it->is_boolean()) p.autoScale = it->get<bool>();
         if (const auto it = e.find("settings"); it != e.end() && it->is_object())
             p.settings.FromJson(it->dump());
         profiles_.push_back(std::move(p));
@@ -51,6 +52,7 @@ bool ProfileStore::Save() const {
             { "name",      WideToUtf8(p.name) },
             { "matchExe",  WideToUtf8(p.matchExe) },
             { "matchTitle",WideToUtf8(p.matchTitle) },
+            { "autoScale", p.autoScale },
             { "settings",  json::parse(p.settings.ToJson(), nullptr, false) },
         });
     }
@@ -73,6 +75,13 @@ void ProfileStore::Upsert(const Profile& p) {
     const auto it = std::find_if(profiles_.begin(), profiles_.end(),
         [&](const Profile& e) { return _wcsicmp(e.name.c_str(), p.name.c_str()) == 0; });
     if (it != profiles_.end()) *it = p; else profiles_.push_back(p);
+}
+
+bool ProfileStore::Replace(const std::wstring& oldName, const Profile& p) {
+    for (auto& e : profiles_)
+        if (_wcsicmp(e.name.c_str(), oldName.c_str()) == 0) { e = p; return true; }
+    profiles_.push_back(p);
+    return false;
 }
 
 bool ProfileStore::Erase(const std::wstring& name) {

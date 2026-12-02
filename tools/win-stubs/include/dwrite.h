@@ -27,13 +27,43 @@ typedef enum DWRITE_PARAGRAPH_ALIGNMENT {
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER = 2, DWRITE_PARAGRAPH_ALIGNMENT_JUSTIFIED = 3,
 } DWRITE_PARAGRAPH_ALIGNMENT;
 
+typedef enum DWRITE_WORD_WRAPPING {
+    DWRITE_WORD_WRAPPING_WRAP = 0, DWRITE_WORD_WRAPPING_NO_WRAP = 1,
+} DWRITE_WORD_WRAPPING;
+
+typedef enum DWRITE_TRIMMING_GRANULARITY {
+    DWRITE_TRIMMING_GRANULARITY_NONE = 0, DWRITE_TRIMMING_GRANULARITY_CHARACTER = 1, DWRITE_TRIMMING_GRANULARITY_WORD = 2,
+} DWRITE_TRIMMING_GRANULARITY;
+
+typedef struct DWRITE_TRIMMING {
+    DWRITE_TRIMMING_GRANULARITY granularity; UINT32 delimiter; UINT32 delimiterCount;
+} DWRITE_TRIMMING;
+
+typedef struct DWRITE_TEXT_METRICS {
+    FLOAT left; FLOAT top; FLOAT width; FLOAT widthIncludingTrailingWhitespace; FLOAT height;
+    FLOAT layoutWidth; FLOAT layoutHeight; UINT32 maxBidiReorderingDepth; UINT32 lineCount;
+} DWRITE_TEXT_METRICS;
+
+struct IDWriteInlineObject : IUnknown {};
+
 struct IDWriteTextFormat : IUnknown {
     virtual HRESULT SetTextAlignment(DWRITE_TEXT_ALIGNMENT textAlignment) { (void)textAlignment; return S_OK; }
     virtual HRESULT SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT paragraphAlignment) {
         (void)paragraphAlignment; return S_OK;
     }
+    virtual HRESULT SetWordWrapping(DWRITE_WORD_WRAPPING wordWrapping) { (void)wordWrapping; return S_OK; }
+    virtual HRESULT SetTrimming(const DWRITE_TRIMMING* trimmingOptions, IDWriteInlineObject* trimmingSign) {
+        (void)trimmingOptions; (void)trimmingSign; return S_OK;
+    }
 };
-struct IDWriteFontCollection : IUnknown {};
+struct IDWriteTextLayout : IDWriteTextFormat {
+    virtual HRESULT GetMetrics(DWRITE_TEXT_METRICS* textMetrics) { (void)textMetrics; return E_NOTIMPL; }
+};
+struct IDWriteFontCollection : IUnknown {
+    virtual HRESULT FindFamilyName(const WCHAR* familyName, UINT32* index, BOOL* exists) {
+        (void)familyName; (void)index; (void)exists; return E_NOTIMPL;
+    }
+};
 
 struct IDWriteFactory : IUnknown {
     virtual HRESULT CreateTextFormat(const WCHAR* localeCode, IDWriteFontCollection* fontCollection,
@@ -42,6 +72,17 @@ struct IDWriteFactory : IUnknown {
                                      const WCHAR* localeName, IDWriteTextFormat** textFormat) {
         (void)localeCode; (void)fontCollection; (void)fontWeight; (void)fontStyle; (void)fontStretch;
         (void)fontSize; (void)localeName; (void)textFormat; return E_NOTIMPL;
+    }
+    virtual HRESULT GetSystemFontCollection(IDWriteFontCollection** fontCollection, BOOL checkForUpdates = FALSE) {
+        (void)fontCollection; (void)checkForUpdates; return E_NOTIMPL;
+    }
+    virtual HRESULT CreateTextLayout(const WCHAR* string, UINT32 stringLength, IDWriteTextFormat* textFormat,
+                                     FLOAT maxWidth, FLOAT maxHeight, IDWriteTextLayout** textLayout) {
+        (void)string; (void)stringLength; (void)textFormat; (void)maxWidth; (void)maxHeight; (void)textLayout;
+        return E_NOTIMPL;
+    }
+    virtual HRESULT CreateEllipsisTrimmingSign(IDWriteTextFormat* textFormat, IDWriteInlineObject** trimmingSign) {
+        (void)textFormat; (void)trimmingSign; return E_NOTIMPL;
     }
 };
 

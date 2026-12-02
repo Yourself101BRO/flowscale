@@ -90,7 +90,7 @@ bool Presenter::Init(Device& dev, HMONITOR monitor, bool wantHdr) {
     // (alpha 255), so DWM composes it like a normal window.
     hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
                             WS_EX_LAYERED | WS_EX_TRANSPARENT,
-                            kPresenterClass, L"FlowScale", WS_POPUP,
+                            kPresenterClass, L"Lossful Shrinking output", WS_POPUP,
                             mx, my, static_cast<int>(width_), static_cast<int>(height_),
                             nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!hwnd_) { LOGE("Create presenter window failed"); return false; }

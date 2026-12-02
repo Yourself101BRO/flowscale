@@ -19,14 +19,14 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
     with:
       neural: false
-      artifact_name: FlowScale-${{ github.ref_name }}-win64
+      artifact_name: LossfulShrinking-${{ github.ref_name }}-win64
 
   windows-neural:
     name: Windows x64 (ONNX neural)
     uses: ./.github/workflows/build-windows.yml
     with:
       neural: true
-      artifact_name: FlowScale-${{ github.ref_name }}-win64-neural
+      artifact_name: LossfulShrinking-${{ github.ref_name }}-win64-neural
 
   publish:
     name: Publish GitHub Release

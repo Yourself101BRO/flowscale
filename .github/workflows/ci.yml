@@ -1,7 +1,7 @@
-# Continuous integration: builds FlowScale on GitHub's Windows runners and
+# Continuous integration: builds Lossful Shrinking on GitHub's Windows runners and
 # publishes a ready-to-run zip as an artifact of every push/PR.
 #
-# Get your exe: Actions tab -> latest "CI" run -> Artifacts -> FlowScale-win64.
+# Get your exe: Actions tab -> latest "CI" run -> Artifacts -> LossfulShrinking-win64.
 name: CI
 
 on:
@@ -28,7 +28,7 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
     with:
       neural: false
-      artifact_name: FlowScale-win64
+      artifact_name: LossfulShrinking-win64
 
   windows-neural:
     name: Windows x64 (ONNX neural)
@@ -37,7 +37,7 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
     with:
       neural: true
-      artifact_name: FlowScale-win64-neural
+      artifact_name: LossfulShrinking-win64-neural
 
   linux-tests:
     name: Linux (portable math tests + Windows-TU syntax check)

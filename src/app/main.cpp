@@ -1,5 +1,6 @@
-// FlowScale entry point.
+// Lossful Shrinking entry point.
 #include "app/App.h"
+#include "util/Brand.h"
 #include "util/Common.h"
 #include "util/Log.h"
 #include "gfx/VirtualCursor.h"
@@ -22,20 +23,26 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         return EXCEPTION_CONTINUE_SEARCH;
     });
 
-    // Command line: --ui-screenshot <file.png> renders the UI once and exits.
-    std::wstring screenshot;
+    // Command line (CI / testing):
+    //   --ui-screenshots <dir>        render every page and dialog to PNGs, then exit
+    //   --ui-selftest write|verify    drive the UI and check settings persistence; exit code 0 = pass
+    fs::UiOptions opt;
     {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-        for (int i = 1; argv && i + 1 < argc; ++i)
-            if (std::wstring(argv[i]) == L"--ui-screenshot") screenshot = argv[i + 1];
+        for (int i = 1; argv && i + 1 < argc; ++i) {
+            const std::wstring a = argv[i];
+            if (a == L"--ui-screenshots") opt.screenshotDir = argv[i + 1];
+            else if (a == L"--ui-selftest") opt.selfTest = argv[i + 1];
+        }
         if (argv) LocalFree(argv);
     }
+    const bool headless = !opt.screenshotDir.empty() || !opt.selfTest.empty();
 
-    // Single instance (not for screenshot runs).
-    HANDLE mutex = screenshot.empty() ? CreateMutexW(nullptr, TRUE, L"FlowScale.SingleInstance") : nullptr;
+    // Single instance (not for test runs).
+    HANDLE mutex = headless ? nullptr : CreateMutexW(nullptr, TRUE, fs::brand::kMutex);
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
-        MessageBoxW(nullptr, L"FlowScale is already running.", L"FlowScale", MB_ICONINFORMATION);
+        MessageBoxW(nullptr, L"Lossful Shrinking is already running.", fs::brand::kName, MB_ICONINFORMATION);
         return 0;
     }
 
@@ -48,11 +55,11 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     try { winrt::init_apartment(winrt::apartment_type::multi_threaded); }
     catch (...) { /* keep going: DDA and the flow pipeline work without WinRT */ }
 
-    fs::Log::OpenFile(fs::AppDataDir() + L"\\flowscale.log");
-    LOGI("FlowScale %s starting", FS_VERSION);
+    fs::Log::OpenFile(fs::AppDataDir() + L"\\" + fs::brand::kLogFile);
+    LOGI("%s %s starting", fs::brand::kNameA, FS_VERSION);
 
     fs::App app;
-    const int rc = app.Run(inst, screenshot);
+    const int rc = app.Run(inst, opt);
 
     if (mutex) { ReleaseMutex(mutex); CloseHandle(mutex); }
     return rc;

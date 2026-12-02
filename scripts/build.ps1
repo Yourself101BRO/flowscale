@@ -1,4 +1,4 @@
-# FlowScale build script (run from the repo root)
+# Lossful Shrinking build script (run from the repo root)
 #   powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-Neural]
 param(
     [switch]$Neural
@@ -21,5 +21,5 @@ cmake --build --preset $preset --config Release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "== Collect package" -ForegroundColor Cyan
-powershell -ExecutionPolicy Bypass -File "$PSScriptRoot\package.ps1" -BuildDir build\Release -Name FlowScale-portable
-Write-Host "Done (run dist\FlowScale-portable.zip contents)" -ForegroundColor Green
+powershell -ExecutionPolicy Bypass -File "$PSScriptRoot\package.ps1" -BuildDir build\Release -Name LossfulShrinking-portable
+Write-Host "Done (run dist\LossfulShrinking-portable.zip contents)" -ForegroundColor Green

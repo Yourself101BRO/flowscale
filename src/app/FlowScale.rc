@@ -1,8 +1,9 @@
-// FlowScale resources: embedded manifest (comctl32 v6 + PerMonitorV2 + UTF-8)
-// and version information.
+// Lossful Shrinking resources: embedded manifest (comctl32 v6 + PerMonitorV2 + UTF-8),
+// the application icon and version information.
 #include <windows.h>
 
 1 RT_MANIFEST "FlowScale.manifest"
+1 ICON "LossfulShrinking.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION    0,1,0,0
@@ -17,9 +18,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "FlowScale - lossless scaling and frame generation"
+            VALUE "CompanyName",     "Lossful Shrinking contributors"
+            VALUE "FileDescription", "Lossful Shrinking - window scaling and frame generation"
+            VALUE "InternalName",    "LossfulShrinking"
+            VALUE "OriginalFilename","LossfulShrinking.exe"
             VALUE "FileVersion",     "0.1.0"
-            VALUE "ProductName",     "FlowScale"
+            VALUE "ProductName",     "Lossful Shrinking"
             VALUE "ProductVersion",  "0.1.0"
         END
     END

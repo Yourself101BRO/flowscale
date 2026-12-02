@@ -1,5 +1,5 @@
 # Reusable Windows build used by CI and the Release workflow.
-# Produces a runnable zip artifact: FlowScale.exe + shaders\ + models\ + docs.
+# Produces a runnable zip artifact: LossfulShrinking.exe + shaders\ + models\ + docs.
 #
 # Robust against runner-image churn (e.g. windows-latest moving to VS 2026):
 #  - vcpkg is our own clone pinned to VCPKG_COMMIT (VCPKG_ROOT env override),
@@ -152,7 +152,7 @@ jobs:
       - name: Smoke checks
         shell: bash
         run: |
-          test -f build/Release/FlowScale.exe || { echo "exe missing"; exit 1; }
+          test -f build/Release/LossfulShrinking.exe || { echo "exe missing"; exit 1; }
           test -f build/Release/shaders/scaling/fs1.hlsl || { echo "scaling shaders missing"; exit 1; }
           test -f build/Release/shaders/framegen/warp_blend.hlsl || { echo "framegen shaders missing"; exit 1; }
           test -d build/Release/models || { echo "models dir missing"; exit 1; }
@@ -161,24 +161,38 @@ jobs:
             test -f build/Release/DirectML.dll || { echo "DirectML.dll missing"; exit 1; }
           fi
 
-      - name: UI screenshot (visual check of the main window)
+      - name: UI screenshots (every page and dialog, dark + light)
         if: ${{ !inputs.neural }}
-        continue-on-error: true
         shell: pwsh
         run: |
-          $out = Join-Path $PWD "ui-main.png"
-          $p = Start-Process -FilePath build/Release/FlowScale.exe -ArgumentList @("--ui-screenshot", $out) -PassThru
-          if (-not $p.WaitForExit(30000)) { $p.Kill(); Write-Host "::warning::screenshot run timed out" }
-          $shots = Get-ChildItem -Filter "ui-main-*.png" -ErrorAction SilentlyContinue
-          if ($shots) { $shots | Format-List Name, Length } else { Write-Host "::warning::no screenshot produced (exit $($p.ExitCode))" }
+          $dir = Join-Path $PWD "ui-shots"
+          $p = Start-Process -FilePath build/Release/LossfulShrinking.exe -ArgumentList @("--ui-screenshots", $dir) -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "screenshot run timed out" }
+          $shots = Get-ChildItem $dir -Filter *.png -ErrorAction SilentlyContinue
+          $shots | Format-Table Name, Length
+          if ($shots.Count -lt 23) { throw "expected 23 screenshots, got $($shots.Count) (exit $($p.ExitCode))" }
 
-      - name: Upload UI screenshot
+      - name: UI self-test (drive every control type, then verify persistence after a restart)
+        if: ${{ !inputs.neural }}
+        shell: pwsh
+        run: |
+          $exe = "build/Release/LossfulShrinking.exe"
+          $log = Join-Path $env:LOCALAPPDATA "LossfulShrinking\lossful-shrinking.log"
+          foreach ($mode in "write", "verify") {
+            $p = Start-Process -FilePath $exe -ArgumentList @("--ui-selftest", $mode) -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "self-test ($mode) timed out" }
+            Write-Host "---- self-test $mode (exit $($p.ExitCode)) ----"
+            if (Test-Path $log) { Get-Content $log | Select-String "self-test" | ForEach-Object { $_.Line } }
+            if ($p.ExitCode -ne 0) { throw "UI self-test ($mode) failed with exit code $($p.ExitCode)" }
+          }
+
+      - name: Upload UI screenshots
         if: ${{ !inputs.neural }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ui-screenshot
-          path: ui-main-*.png
-          if-no-files-found: warn
+          name: ui-screenshots
+          path: ui-shots/*.png
+          if-no-files-found: error
           retention-days: 14
 
       - name: Package zip
@@ -192,7 +206,7 @@ jobs:
           $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe" }
           $ver = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.0.0-ci.${{ github.run_number }}" }
-          & $iscc /Q "/DAppVersion=$ver" "/DBuildDir=$PWD\build\Release" "/DOutputName=${{ inputs.artifact_name }}-setup" installer\FlowScale.iss
+          & $iscc /Q "/DAppVersion=$ver" "/DBuildDir=$PWD\build\Release" "/DOutputName=${{ inputs.artifact_name }}-setup" installer\LossfulShrinking.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item "dist\${{ inputs.artifact_name }}-setup.exe" | Format-List Name, Length
 
