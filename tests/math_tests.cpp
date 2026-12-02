@@ -301,6 +301,72 @@ static void TestMedian9Network() {
     }
 }
 
+// Edge-aware smoothing, as used in the pipeline (3x3 median first, then the
+// bilateral filter): a dark object moving +6 px over a bright static
+// background; every vector has ~1 px block-matching jitter and 5% are wild
+// outliers. The median removes outliers; the bilateral filter must then cut
+// the remaining jitter clearly further, without motion leaking across the
+// object boundary (which coincides with a luma edge).
+static fs::flow::GridField MedianField(const fs::flow::GridField& f) {
+    fs::flow::GridField o = f;
+    for (int y = 0; y < f.h; ++y) for (int x = 0; x < f.w; ++x) {
+        float pu[9], pv[9]; int n = 0;
+        for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i, ++n) {
+            const size_t k = size_t(std::clamp(y + j, 0, f.h - 1)) * f.w + size_t(std::clamp(x + i, 0, f.w - 1));
+            pu[n] = f.u[k]; pv[n] = f.v[k];
+        }
+        o.u[size_t(y) * f.w + x] = fs::flow::Median9(pu);
+        o.v[size_t(y) * f.w + x] = fs::flow::Median9(pv);
+    }
+    return o;
+}
+
+static void TestJointBilateralFlow() {
+    const int W = 40, H = 30;
+    fs::flow::GridField f; f.w = W; f.h = H;
+    f.u.assign(size_t(W) * H, 0.f); f.v.assign(size_t(W) * H, 0.f);
+    std::vector<float> guide(size_t(W) * H, 0.8f);
+    auto inObj = [](int x, int y) { return x >= 10 && x < 26 && y >= 8 && y < 22; };
+    std::mt19937 rng(17);
+    std::uniform_real_distribution<float> u01(0.f, 1.f), wild(-20.f, 20.f);
+    std::normal_distribution<float> jitter(0.f, 1.0f);
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        const size_t i = size_t(y) * W + x;
+        const bool obj = inObj(x, y);
+        guide[i] = (obj ? 0.2f : 0.8f) + (u01(rng) - 0.5f) * 0.02f;     // mild texture
+        f.u[i] = (obj ? 6.f : 0.f) + jitter(rng);
+        f.v[i] = jitter(rng);
+        if (u01(rng) < 0.05f) { f.u[i] = wild(rng); f.v[i] = wild(rng); }
+    }
+    const auto med = MedianField(f);
+    const auto smo = fs::flow::JointBilateralFlow(med, guide);
+    auto epe = [&](const fs::flow::GridField& g, bool object) {
+        double e = 0; int n = 0;
+        for (int y = 1; y < H - 1; ++y) for (int x = 1; x < W - 1; ++x) {
+            if (inObj(x, y) != object) continue;
+            const size_t i = size_t(y) * W + x;
+            e += std::hypot(g.u[i] - (object ? 6.f : 0.f), g.v[i]); ++n;
+        }
+        return e / n;
+    };
+    // Boundary: the cells on both sides of the object edge must get closer to
+    // THEIR true motion (0 outside, 6 inside), not pick up the other side's.
+    auto boundaryEpe = [&](const fs::flow::GridField& g) {
+        double e = 0; int n = 0;
+        for (int y = 9; y < 21; ++y) for (int x : { 9, 10, 25, 26 }) {
+            const size_t i = size_t(y) * W + x;
+            e += std::hypot(g.u[i] - (inObj(x, y) ? 6.f : 0.f), g.v[i]); ++n;
+        }
+        return e / n;
+    };
+    printf("  flow EPE object: raw %.3f, median %.3f, median+bilateral %.3f px | background: %.3f, %.3f, %.3f | boundary cells: median %.3f -> bilateral %.3f\n",
+           epe(f, true), epe(med, true), epe(smo, true), epe(f, false), epe(med, false), epe(smo, false),
+           boundaryEpe(med), boundaryEpe(smo));
+    CHECK(epe(smo, true)  < 0.6 * epe(med, true));
+    CHECK(epe(smo, false) < 0.6 * epe(med, false));
+    CHECK(boundaryEpe(smo) < boundaryEpe(med));     // no bleeding across the edge
+}
+
 // --------------------------------------------- occlusion-aware interpolation --
 // A textured square moves 8 px right over a textured static background. With
 // exact flows, the bidirectional scheme must reproduce the true intermediate
@@ -477,6 +543,7 @@ static void TestOutputRect() {
 int main() {
     TestOutputRect();
     TestMedian9Network();
+    TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();
     TestSideClassification();
     TestHudLock();

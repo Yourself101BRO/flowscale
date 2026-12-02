@@ -101,7 +101,10 @@ void FrameGen::EstimateFlow(YChain& from, YChain& to, Flow& out) {
     // temporal seed candidate, then gets overwritten by the median pass.
     if (useRefine_) pass(refine_, from.halfSrv.Get(), to.halfSrv.Get(), flowA_.srv.Get(), out.srv.Get(), flowB_.uav.Get());
     else            ctx->CopyResource(flowB_.tex.Get(), flowA_.tex.Get());
-    pass(median_, flowB_.srv.Get(), nullptr, nullptr, nullptr, out.uav.Get());
+    // Median (outliers) into scratch M, then edge-aware smoothing (jitter) into
+    // the final field, guided by the luma of the frame the field lives on.
+    pass(median_, flowB_.srv.Get(), nullptr, nullptr, nullptr, flowM_.uav.Get());
+    pass(smooth_, flowM_.srv.Get(), to.quartSrv.Get(), nullptr, nullptr, out.uav.Get());
 }
 
 void FrameGen::RecomputeFlow() {
@@ -125,13 +128,13 @@ bool FrameGen::AllocFlow() {
         if (FAILED(dev_->Dev()->CreateShaderResourceView(tex.Get(), nullptr, srv.ReleaseAndGetAddressOf()))) return false;
         return SUCCEEDED(dev_->Dev()->CreateUnorderedAccessView(tex.Get(), nullptr, uav.ReleaseAndGetAddressOf()));
     };
-    if (!mkFlow(flowA_) || !mkFlow(flowB_) || !mkFlow(bwd_) || !mkFlow(fwd_)) {
+    if (!mkFlow(flowA_) || !mkFlow(flowB_) || !mkFlow(flowM_) || !mkFlow(bwd_) || !mkFlow(fwd_)) {
         LOGE("FrameGen: flow texture allocation failed (%ux%u)", gw_, gh_);
         return false;
     }
     // Fresh fields are zero motion (they seed the next estimate temporally).
     const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
-    for (Flow* f : { &flowA_, &flowB_, &bwd_, &fwd_ })
+    for (Flow* f : { &flowA_, &flowB_, &flowM_, &bwd_, &fwd_ })
         dev_->Ctx()->ClearUnorderedAccessViewFloat(f->uav.Get(), zero);
     allocStep_ = gridStep_;
     hasPrev_ = false;                        // the flow field must be recomputed
@@ -151,6 +154,7 @@ bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFm
         if (!coarse_.Compile(dev.Dev(), dir + L"\\flow_coarse.hlsl")) return false;
         if (!refine_.Compile(dev.Dev(), dir + L"\\flow_refine.hlsl")) return false;
         if (!median_.Compile(dev.Dev(), dir + L"\\flow_median.hlsl")) return false;
+        if (!smooth_.Compile(dev.Dev(), dir + L"\\flow_smooth.hlsl")) return false;
         if (!blend_.Compile(dev.Dev(), dir + L"\\warp_blend.hlsl"))   return false;
 
         cb_        = dev.CreateConstantBuffer(sizeof(FgCb));
@@ -245,7 +249,7 @@ ID3D11Texture2D* FrameGen::Generate(double t) {
 
 void FrameGen::Shutdown() {
     a_ = {}; b_ = {};
-    flowA_ = {}; flowB_ = {}; bwd_ = {}; fwd_ = {};
+    flowA_ = {}; flowB_ = {}; flowM_ = {}; bwd_ = {}; fwd_ = {};
     out_.Reset(); outUav_.Reset(); cb_.Reset(); samPoint_.Reset(); samLinear_.Reset();
     dev_ = nullptr;
     w_ = h_ = gw_ = gh_ = 0;

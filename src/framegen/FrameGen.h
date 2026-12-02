@@ -6,7 +6,8 @@
 //   on prev cells):
 //     flow_coarse (1/4-res SAD search) -> flowA
 //     flow_refine (1/2-res, seeded, parabola sub-pixel) -> flowB
-//     flow_median (3x3 outlier removal) -> bwd_ / fwd_
+//     flow_median (3x3 outlier removal) -> flowM
+//     flow_smooth (edge-aware joint bilateral, guided by luma) -> bwd_ / fwd_
 // On generated ticks:
 //   warp_blend(prev, cur, bwd, fwd, t) -> generated RGBA (source resolution):
 //   per output pixel, solves both sides' source positions by fixed-point
@@ -113,14 +114,14 @@ private:
 
     // A/B: coarse/refined scratch; bwd_/fwd_: final (median-filtered) fields.
     struct Flow { CPtr<ID3D11Texture2D> tex; CPtr<ID3D11ShaderResourceView> srv; CPtr<ID3D11UnorderedAccessView> uav; };
-    Flow flowA_, flowB_, bwd_, fwd_;
+    Flow flowA_, flowB_, flowM_, bwd_, fwd_;   // M: median output
     void EstimateFlow(YChain& from, YChain& to, Flow& out);   // field on `to` cells, pointing to -> from
     CPtr<ID3D11Texture2D> out_;             // RGBA8 (typed-UAV safe on all D3D11 HW)
     CPtr<ID3D11UnorderedAccessView> outUav_;
     CPtr<ID3D11Buffer> cb_;
     CPtr<ID3D11SamplerState> samPoint_, samLinear_;
 
-    CShader toY_, down2x_, coarse_, refine_, median_, blend_;
+    CShader toY_, down2x_, coarse_, refine_, median_, smooth_, blend_;
 
     // Tunables (quality preset + artifact suppression slider).
     int   coarseR_ = 12, refineR_ = 5;
