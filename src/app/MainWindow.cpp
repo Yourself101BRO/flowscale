@@ -76,7 +76,8 @@ bool MainWindow::Create(HINSTANCE hInst) {
     RegisterClassExW(&wc);
 
     profiles_.Load();
-    ui_ = Settings{};
+    config_.Load();
+    ui_ = config_.defaults;
 
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     RECT r{ 0, 0, kClientW, kClientH };            // 96-dpi size; re-scaled on WM_CREATE
@@ -130,20 +131,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         RefreshTargetList();
         SyncComboSelections();
         // Global hotkeys (work while any app has focus):
-        {
-            struct Hk { int id; UINT vk; const wchar_t* name; };
-            static const Hk hks[] = {
-                { 1, 'S', L"Ctrl+Alt+S" },      // start / stop
-                { 2, 'G', L"Ctrl+Alt+G" },      // cycle frame-gen mode
-                { 3, 'H', L"Ctrl+Alt+H" },      // toggle FPS overlay
-                { 4, VK_F5, L"Ctrl+Alt+F5" },   // reload user shader
-            };
-            for (const auto& k : hks)
-                if (!RegisterHotKey(h, k.id, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, k.vk))
-                    hotkeyWarning_ += std::wstring(hotkeyWarning_.empty() ? L"" : L", ") + k.name;
-            if (!hotkeyWarning_.empty())
-                hotkeyWarning_ = L"Hotkey already used by another app: " + hotkeyWarning_;
-        }
+        RegisterHotkeys();
         SetTimer(h, kTimerStatus, 1000, nullptr);
         UpdateStatus();
         return 0;
@@ -162,6 +150,11 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerCount) CountTick();
         else if (wp == kTimerStatus) UpdateStatus();
         return 0;
+
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+        if (captureHotkey_ >= 0 && HandleHotkeyCapture(msg, wp)) return 0;
+        break;
 
     case WM_HOTKEY: {
         if (wp == 1) {                                     // start / stop (with countdown)
@@ -279,7 +272,12 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             ui_.virtualCursor = !ui_.virtualCursor;
             // Cursor hiding/confinement is set up at start: apply by restarting.
             if (running_) { StopEngine(); StartEngine(); }
-        } else if (hit >= HIT_PROFILE) {
+        } else if (hit >= HIT_HOTKEY && hit < HIT_HOTKEY + int(HotkeyAction::Count)) {
+            captureHotkey_ = hit - HIT_HOTKEY;
+            statusText_ = std::wstring(L"Press the new shortcut for \x201C") + AppConfig::ActionName(HotkeyAction(captureHotkey_)) +
+                          L"\x201D (needs Ctrl, Alt or Win) \x00B7 Esc cancels \x00B7 Backspace clears";
+            SetFocus(hwnd_);
+        } else if (hit >= HIT_PROFILE && hit < HIT_HOTKEY) {
             SelectProfile(hit - HIT_PROFILE);
         }
         InvalidateRect(hwnd_, nullptr, FALSE);
@@ -315,8 +313,10 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         KillTimer(h, kTimerStatus);
         KillTimer(h, kTimerCount);
-        for (int id = 1; id <= 4; ++id) UnregisterHotKey(h, id);
+        for (int id = 1; id <= int(HotkeyAction::Count); ++id) UnregisterHotKey(h, id);
         Engine::I().Stop();
+        SaveDefaultsIfSelected();
+        config_.Save();
         PostQuitMessage(0);
         return 0;
     }
@@ -511,6 +511,11 @@ void MainWindow::Layout() {
     geo_.plus  = { Dp(kSidebarW) - Dp(20) - Dp(24), Dp(84), Dp(kSidebarW) - Dp(20), Dp(84) + Dp(24) };
     geo_.minus = { geo_.plus.left - Dp(30),          Dp(84), geo_.plus.left - Dp(6),  Dp(84) + Dp(24) };
     geo_.shaders = { Dp(20), crc.bottom - Dp(64), Dp(kSidebarW) - Dp(20), crc.bottom - Dp(34) };
+    {
+        const int by = crc.bottom - Dp(160);
+        for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i)
+            geo_.hotkeyRows[i] = { Dp(20), by + int(i) * Dp(20) - Dp(2), Dp(kSidebarW) - Dp(12), by + int(i) * Dp(20) + Dp(17) };
+    }
 }
 
 void MainWindow::BuildChildren() {
@@ -589,14 +594,18 @@ void MainWindow::PaintSidebar() {
     const int by = crc.bottom - Dp(160);
     rt_->DrawLine({ float(Dp(20)), float(by - Dp(12)) },
                   { float(W - Dp(20)), float(by - Dp(12)) }, Brush(pal::Border), 1.f);
-    static const wchar_t* keys[] = {
-        L"Ctrl+Alt+S   Start / Stop",
-        L"Ctrl+Alt+G   Cycle frame gen",
-        L"Ctrl+Alt+H   Toggle overlay",
-        L"Ctrl+Alt+F5  Reload user shader",
-    };
-    for (int i = 0; i < 4; ++i)
-        Txt({ Dp(24), by + i * Dp(18), W - Dp(12), by + i * Dp(18) + Dp(16) }, keys[i], fTiny_.Get(), pal::Text3);
+    for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i) {
+        const RECT& r = geo_.hotkeyRows[i];
+        const bool capturing = captureHotkey_ == int(i);
+        if (capturing) FillRound(r, Dpf(6), pal::Sel);
+        else if (hover_ == HIT_HOTKEY + int(i)) FillRound(r, Dpf(6), pal::Hover);
+        std::wstring line = capturing ? std::wstring(L"press keys\x2026") : HotkeyToText(config_.hotkeys[i]);
+        if (!capturing && config_.hotkeys[i].Valid() && !hotkeyRegistered_[i]) line += L" (in use)";
+        Txt({ r.left + Dp(4), r.top + Dp(1), r.left + Dp(104), r.bottom }, line.c_str(), fTiny_.Get(),
+            capturing ? pal::Text : (hotkeyRegistered_[i] ? pal::Text2 : pal::Stop));
+        Txt({ r.left + Dp(106), r.top + Dp(1), r.right, r.bottom }, AppConfig::ActionName(HotkeyAction(i)),
+            fTiny_.Get(), pal::Text3);
+    }
 
     // shader folder row
     if (hover_ == HIT_SHADERS) FillRound(geo_.shaders, Dpf(8), pal::Hover);
@@ -732,6 +741,8 @@ int MainWindow::HitTest(int x, int y) const {
     if (InR(geo_.plus, x, y))     return HIT_PLUS;
     if (InR(geo_.minus, x, y))    return HIT_MINUS;
     if (InR(geo_.shaders, x, y))  return HIT_SHADERS;
+    for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i)
+        if (InR(geo_.hotkeyRows[i], x, y)) return HIT_HOTKEY + int(i);
     if (InR(geo_.slScale, x, y))  return HIT_SL_SCALE;
     if (InR(geo_.slCas, x, y))    return HIT_SL_CAS;
     if (InR(geo_.slRcas, x, y))   return HIT_SL_RCAS;
@@ -866,6 +877,64 @@ void MainWindow::RefreshGpuList() {
     }
 }
 
+void MainWindow::SaveDefaultsIfSelected() {
+    if (selProfile_ != 0) return;
+    Settings s;
+    CollectSettings(s);
+    s.targetHwnd = nullptr; s.targetTitle.clear(); s.targetExe.clear();
+    config_.defaults = s;
+}
+
+void MainWindow::RegisterHotkeys() {
+    for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i) {
+        UnregisterHotKey(hwnd_, int(i) + 1);
+        hotkeyRegistered_[i] = false;
+        const Hotkey& k = config_.hotkeys[i];
+        if (k.Valid())
+            hotkeyRegistered_[i] = RegisterHotKey(hwnd_, int(i) + 1, k.mods | MOD_NOREPEAT, k.vk) != FALSE;
+    }
+    hotkeyWarning_.clear();
+    for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i)
+        if (config_.hotkeys[i].Valid() && !hotkeyRegistered_[i])
+            hotkeyWarning_ += (hotkeyWarning_.empty() ? L"Shortcut already used by another app: " : L", ") +
+                              HotkeyToText(config_.hotkeys[i]);
+}
+
+bool MainWindow::HandleHotkeyCapture(UINT msg, WPARAM wp) {
+    (void)msg;
+    const UINT vk = UINT(wp);
+    if (vk == VK_CONTROL || vk == VK_MENU || vk == VK_SHIFT || vk == VK_LWIN || vk == VK_RWIN) return true;   // wait for the key
+    const int idx = captureHotkey_;
+    captureHotkey_ = -1;
+    if (vk == VK_ESCAPE) { statusText_ = L"Shortcut unchanged"; InvalidateRect(hwnd_, nullptr, FALSE); return true; }
+    Hotkey k;
+    if (vk != VK_BACK) {
+        k.vk = vk;
+        if (GetKeyState(VK_CONTROL) & 0x8000) k.mods |= Hotkey::kCtrl;
+        if (GetKeyState(VK_MENU) & 0x8000)    k.mods |= Hotkey::kAlt;
+        if (GetKeyState(VK_SHIFT) & 0x8000)   k.mods |= Hotkey::kShift;
+        if ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) k.mods |= Hotkey::kWin;
+        if (!IsSafeGlobalHotkey(k)) {
+            statusText_ = L"A global shortcut needs Ctrl, Alt or Win \x2014 unchanged";
+            InvalidateRect(hwnd_, nullptr, FALSE);
+            return true;
+        }
+        for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i)
+            if (int(i) != idx && config_.hotkeys[i] == k) {
+                statusText_ = HotkeyToText(k) + L" is already used for \x201C" + AppConfig::ActionName(HotkeyAction(i)) + L"\x201D";
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return true;
+            }
+    }
+    config_.hotkeys[size_t(idx)] = k;                      // Backspace -> unassigned
+    RegisterHotkeys();
+    config_.Save();
+    statusText_ = std::wstring(AppConfig::ActionName(HotkeyAction(idx))) + L": " + HotkeyToText(k) +
+                  (k.Valid() && !hotkeyRegistered_[size_t(idx)] ? L" \x2014 already used by another app" : L"");
+    InvalidateRect(hwnd_, nullptr, FALSE);
+    return true;
+}
+
 void MainWindow::AutoMatchProfile() {
     const int sel = ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_TARGET));
     if (sel < 0 || sel >= int(targets_.size())) return;
@@ -911,7 +980,8 @@ void MainWindow::RefreshProfileRows() {
 void MainWindow::SelectProfile(int idx) {
     if (idx < 0 || idx >= int(profileNames_.size())) return;
     selProfile_ = idx;
-    ui_ = idx == 0 ? Settings{} : profiles_.All()[idx - 1].settings;
+    SaveDefaultsIfSelected();                      // keep edits made on "Default"
+    ui_ = idx == 0 ? config_.defaults : profiles_.All()[idx - 1].settings;
     building_ = true;
     SyncComboSelections();
     building_ = false;
@@ -948,7 +1018,7 @@ void MainWindow::DeleteSelectedProfile() {
     profiles_.Erase(profileNames_[selProfile_]);
     profiles_.Save();
     selProfile_ = 0;
-    ui_ = Settings{};
+    ui_ = config_.defaults;
     RefreshProfileRows();
     building_ = true;
     SyncComboSelections();

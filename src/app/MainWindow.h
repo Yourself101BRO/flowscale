@@ -7,6 +7,7 @@
 // edit remain native, restyled dark via owner-draw + DarkMode_Explorer.
 #pragma once
 #include "core/Engine.h"
+#include "core/AppConfig.h"
 #include "core/Profile.h"
 #include <d2d1_1.h>
 #include <dwrite.h>
@@ -30,6 +31,7 @@ private:
         RECT slScale{}, slCas{}, slRcas{}, slArt{};      // slider track rects
         RECT swHud{}, swPred{}, swVrr{}, swHudLock{}, swAutoQ{}, swVCursor{}, swHdr{};   // switch rects
         std::vector<RECT> profileRows;                   // [0] = "Default"
+        RECT hotkeyRows[size_t(HotkeyAction::Count)]{};  // sidebar shortcut legend (click to rebind)
     } geo_;
 
     // Virtual (painted) hit ids.
@@ -38,6 +40,7 @@ private:
         HIT_SL_SCALE, HIT_SL_CAS, HIT_SL_RCAS, HIT_SL_ART,
         HIT_SW_HUD, HIT_SW_PRED, HIT_SW_VRR, HIT_SW_HUDLOCK, HIT_SW_AUTOQ, HIT_SW_VCURSOR, HIT_SW_HDR,
         HIT_PROFILE = 100,                               // + row index
+        HIT_HOTKEY = 200,                                // + HotkeyAction
     };
 
     // ---- D2D ----
@@ -81,6 +84,9 @@ private:
     void    RefreshUserShaders();                        // algo combo: builtins + shaders\user\*.hlsl
     void    AutoMatchProfile();                          // select the profile matching the target
     void    OnEngineExited();
+    void    RegisterHotkeys();                           // (re)register all from config_
+    bool    HandleHotkeyCapture(UINT msg, WPARAM wp);    // key press while rebinding
+    void    SaveDefaultsIfSelected();                    // Default profile -> config_
 
     static constexpr wchar_t kClass[] = L"FlowScaleMainWnd";
     // Logical (96 dpi) design size of the client area.
@@ -104,6 +110,9 @@ private:
     std::wstring hotkeyWarning_;
     std::vector<TargetWindow> targets_;
     ProfileStore profiles_;
+    AppConfig    config_;
+    int          captureHotkey_ = -1;                    // HotkeyAction being rebound, -1 = none
+    bool         hotkeyRegistered_[size_t(HotkeyAction::Count)]{};
     std::vector<std::wstring> profileNames_;             // [0] = L"Default"
     int  selProfile_ = 0;
     HFONT gfont_ = nullptr;                              // Segoe UI for native ctrls

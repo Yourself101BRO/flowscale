@@ -11,6 +11,7 @@ option(FLOWSCALE_BUILD_TESTS "Build the pure-math unit tests (build on any OS)" 
 set(FS_UTIL_SRC
     src/util/Paths.cpp
     src/core/Settings.cpp
+    src/core/AppConfig.cpp
     src/core/Profile.cpp
     src/core/Stats.cpp
 )

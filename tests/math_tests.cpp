@@ -11,6 +11,7 @@
 #include "../src/core/QualityGovernor.h"
 #include "../src/core/ScanoutTracker.h"
 #include "../src/core/CursorMap.h"
+#include "../src/core/HotkeyText.h"
 
 #include <algorithm>
 #include <cmath>
@@ -636,6 +637,37 @@ static void TestCursorMap() {
     CHECK(!fs::CursorMap({ 0, 0, 0, 10 }, out).Valid());
 }
 
+// --------------------------------------------------------------- hotkeys --
+static void TestHotkeyText() {
+    fs::Hotkey h;
+    CHECK(fs::HotkeyFromText(L"Ctrl+Alt+S", &h) && h.mods == (fs::Hotkey::kCtrl | fs::Hotkey::kAlt) && h.vk == 'S');
+    CHECK(fs::HotkeyToText(h) == L"Ctrl+Alt+S");
+    CHECK(fs::HotkeyFromText(L" shift + ctrl + f9 ", &h) && h.vk == 0x78 && h.mods == (fs::Hotkey::kCtrl | fs::Hotkey::kShift));
+    CHECK(fs::HotkeyToText(h) == L"Ctrl+Shift+F9");           // canonical modifier order
+    CHECK(fs::HotkeyFromText(L"Alt+Num5", &h) && h.vk == 0x65);
+    CHECK(fs::HotkeyFromText(L"Win+PageDown", &h) && h.vk == 0x22 && h.mods == fs::Hotkey::kWin);
+    CHECK(fs::HotkeyFromText(L"Ctrl+Alt+F24", &h) && h.vk == 0x87);
+    // Rejected: unknown names, out-of-range F keys, dangling '+', empty.
+    CHECK(!fs::HotkeyFromText(L"Ctrl+Alt+F25", &h));
+    CHECK(!fs::HotkeyFromText(L"Ctrl+Hyper+S", &h));
+    CHECK(!fs::HotkeyFromText(L"Ctrl+", &h));
+    CHECK(!fs::HotkeyFromText(L"", &h));
+    // Round trip for every key the formatter can name.
+    int bad = 0;
+    for (uint32_t vk = 1; vk < 256; ++vk) {
+        const fs::Hotkey k{ fs::Hotkey::kCtrl | fs::Hotkey::kAlt, vk };
+        const std::wstring t = fs::HotkeyToText(k);
+        if (t.find(L"VK") != std::wstring::npos) continue;     // unnamed keys are not round-tripped
+        fs::Hotkey back;
+        bad += !(fs::HotkeyFromText(t, &back) && back == k);
+    }
+    CHECK(bad == 0);
+    // Global shortcuts must use Ctrl / Alt / Win.
+    CHECK(!fs::IsSafeGlobalHotkey({ fs::Hotkey::kShift, 'S' }));
+    CHECK(!fs::IsSafeGlobalHotkey({ 0, 0x70 }));
+    CHECK(fs::IsSafeGlobalHotkey({ fs::Hotkey::kAlt, 0x70 }));
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -667,6 +699,7 @@ int main() {
     TestQualityGovernor();
     TestScanoutTracker();
     TestCursorMap();
+    TestHotkeyText();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();

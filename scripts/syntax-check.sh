@@ -19,6 +19,7 @@ STUBS="$REPO/tools/win-stubs/include"
 
 SRCS=(
   src/core/Settings.cpp
+  src/core/AppConfig.cpp
   src/core/Profile.cpp
   src/core/Stats.cpp
   src/app/main.cpp
