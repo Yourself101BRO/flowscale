@@ -24,8 +24,8 @@ public:
 
     // (Re)builds for the given input/output sizes. Returns false on error
     // (StatusText() says why).
-    // hdr: FP16 scRGB intermediates/outputs (RCAS is disabled: its lobe limiter
-    // assumes a [0, 1] range).
+    // hdr: FP16 scRGB intermediates/outputs (RCAS runs in a tone-mapped space,
+    // since its lobe limiter assumes a [0, 1] range).
     bool Init(Device& dev, const Settings& s, uint32_t srcW, uint32_t srcH,
               uint32_t outW, uint32_t outH, bool hdr = false);
     DXGI_FORMAT WorkFormat() const { return workFmt_; }

@@ -512,6 +512,37 @@ static void TestHdrPath(Device& dev) {
             CHECK_MSG(mx < 0.01, "%ls fp16 max %.4f", Settings::AlgoName(a), mx);
         }
     }
+    {   // RCAS in HDR (tone-mapped space): a 1.0 -> 4.0 edge gets sharpened, stays
+        // finite and positive, and its overshoot stays bounded.
+        Img edge(32, 16);
+        for (int y = 0; y < 16; ++y) for (int x = 0; x < 32; ++x)
+            for (int c = 0; c < 3; ++c) edge.at(x, y)[c] = x < 16 ? 1.0f : 4.0f;
+        Settings s; s.algo = ScaleAlgo::Bilinear; s.casAmount = 0.f;
+        auto run = [&](float rcas) {
+            s.rcasAmount = rcas;
+            ScalerChain sc; sc.Init(dev, s, 32, 16, 96, 48, true);
+            auto tex = UploadFP16(dev, edge); sc.Process(tex.Get());
+            return ReadColor(dev, sc.Output());
+        };
+        const Img soft = run(0.f), sharp = run(1.f);
+        float lo = 1e9f, hi = -1e9f, maxDelta = 0.f; bool finite = true;
+        for (size_t i = 0; i < sharp.px.size(); ++i) {
+            const float v = sharp.px[i];
+            finite = finite && std::isfinite(v);
+            lo = std::min(lo, v); hi = std::max(hi, v);
+            maxDelta = std::max(maxDelta, std::fabs(v - soft.px[i]));
+        }
+        printf("  fp16 RCAS edge 1->4: range [%.3f, %.3f], max change %.3f\n", lo, hi, maxDelta);
+        CHECK_MSG(finite && lo > 0.5f && hi < 6.0f, "range [%.3f, %.3f]", lo, hi);
+        CHECK_MSG(maxDelta > 0.02f, "RCAS had no effect in HDR (%.3f)", maxDelta);
+        // Constant 3.5 must survive RCAS exactly (no tone-map round-trip drift).
+        Img flat(32, 16, 3.5f);
+        ScalerChain sc; s.rcasAmount = 1.f; sc.Init(dev, s, 32, 16, 96, 48, true);
+        auto tf = UploadFP16(dev, flat); sc.Process(tf.Get());
+        double mae, mx; Diff(ReadColor(dev, sc.Output()), Img(96, 48, 3.5f), All, &mae, &mx);
+        printf("  fp16 RCAS constant 3.5: max err %.4f\n", mx);
+        CHECK_MSG(mx < 0.01, "fp16 RCAS constant max %.4f", mx);
+    }
     {   // Frame generation in FP16: static content above 1.0 reproduced; a moving
         // bright square keeps its brightness in the generated frame.
         const int W = 128, H = 96;

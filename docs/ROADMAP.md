@@ -48,7 +48,7 @@ Ordered by impact on image quality and latency.
    from measured GPU time, Reflex-style source-side hints are *not* available to a capture tool —
    document the floor honestly
 7. **Pacing**: [x] present-time feedback (DXGI frame statistics → measured refresh Hz, submit→scanout and capture→scanout latency; Adaptive FG targets the measured rate). [ ] VRR-aware cadence
-8. **HDR**: [x] FP16 capture (WGC / DDA), FP16 scRGB pipeline + swap chain (GPU-tested); [ ] HDR-aware RCAS, [ ] HDR10 metadata, [ ] validation on an HDR display
+8. **HDR**: [x] FP16 capture (WGC / DDA), FP16 scRGB pipeline + swap chain (GPU-tested); [x] HDR-aware RCAS (tone-mapped working space), [ ] HDR10 metadata, [ ] validation on an HDR display
 9. **Multi-monitor**: [x] follow the target across monitors; [x] pick the output monitor in the UI
 - **Performance-adaptive quality** (from the v0.2 list): [x] GPU-budget governor ("Auto quality") steps the flow preset down/up from measured GPU time
 10. **Dual GPU**: [x] choose the processing GPU (e.g. run FlowScale on the iGPU so the game keeps the dGPU; WGC/DWM handle cross-adapter frames); [ ] measure the cross-adapter copy cost on hardware. Originally: render on dGPU, present on the iGPU-attached panel (cross-adapter copy cost

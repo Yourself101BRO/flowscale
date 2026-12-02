@@ -670,7 +670,7 @@ void MainWindow::PaintMain() {
         Txt({ geo_.slCas.left, p + Dp(132), geo_.slCas.right, p + Dp(148) }, v, fValue_.Get(), pal::Text2);
         DrawSlider(geo_.slCas, ui_.casAmount, hover_ == HIT_SL_CAS || drag_ == HIT_SL_CAS);
         Txt({ mx + Dp(lay::PanelPad), p + Dp(188), geo_.swHdr.left - Dp(10), p + Dp(210) },
-            L"HDR output (FP16 scRGB, needs Windows HDR on; RCAS off)", fLabel_.Get(), pal::Text2);
+            L"HDR output (FP16 scRGB, needs Windows HDR on)", fLabel_.Get(), pal::Text2);
         DrawSwitch(geo_.swHdr, ui_.hdrPass, hover_ == HIT_SW_HDR);
     }
     y += Dp(lay::ScaleH + lay::Gap);

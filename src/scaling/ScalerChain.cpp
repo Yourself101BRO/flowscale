@@ -74,7 +74,7 @@ bool ScalerChain::Build(const Settings& s) {
     casAmount_ = s.casAmount;
     rcasAmount_ = s.rcasAmount;
     useCas_  = casAmount_  > 0.001f;
-    useRcas_ = rcasAmount_ > 0.001f && s.algo != ScaleAlgo::Nearest && !hdr_;
+    useRcas_ = rcasAmount_ > 0.001f && s.algo != ScaleAlgo::Nearest;
     status_ = L"ok";
     built_ = true;
     return true;
@@ -89,7 +89,7 @@ bool ScalerChain::ApplySettings(Device& dev, const Settings& s, uint32_t srcW, u
     casAmount_ = s.casAmount;
     rcasAmount_ = s.rcasAmount;
     useCas_  = casAmount_  > 0.001f;
-    useRcas_ = rcasAmount_ > 0.001f && algo_ != ScaleAlgo::Nearest && !hdr_;
+    useRcas_ = rcasAmount_ > 0.001f && algo_ != ScaleAlgo::Nearest;
     return built_;
 }
 
@@ -120,6 +120,7 @@ void ScalerChain::Pass(CShader& cs, ID3D11ShaderResourceView* in, uint32_t inW, 
     p.dstSize[0] = outW; p.dstSize[1] = outH;
     p.factor = float(outW) / float(std::max(1u, inW));
     p.sharpen = sharpen;
+    p.hdr = hdr_ ? 1.0f : 0.0f;
     ID3D11SamplerState* sams[2] = { samPoint_.Get(), samLinear_.Get() };
     dev_->Ctx()->CSSetSamplers(0, 2, sams);
     cs.Dispatch(dev_->Ctx(), &in, 1, out, p, cb_.Get());

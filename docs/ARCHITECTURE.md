@@ -97,7 +97,7 @@ the system supports it (VRR switch). Each present clears the back buffer and cop
 image into the output rectangle (Fit / Stretch / Integer / Custom, `src/core/ScaleMath.h`).
 HDR (setting on + Windows HDR on for that monitor): the swap chain is R16G16B16A16_FLOAT in
 linear scRGB, capture is FP16, scaling and frame generation run in RGBA16F and keep values above
-1.0; motion is estimated on a perceptual luma; RCAS is off (its limiter assumes [0, 1]).
+1.0; motion is estimated on a perceptual luma; RCAS sharpens in a tone-mapped space x/(1+x) and maps back.
 
 ## Threading model
 

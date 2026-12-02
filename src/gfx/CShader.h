@@ -15,7 +15,8 @@ struct ShaderParamsCB {
     uint32_t dstSize[2];
     float    factor;
     float    sharpen;
-    float    pad[2];
+    float    hdr;          // 1 = FP16 scRGB input (values may exceed 1.0)
+    float    pad;
 };
 #pragma pack(pop)
 

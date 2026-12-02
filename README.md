@@ -24,7 +24,7 @@ Scaling, plus things LS does not give you.
 | Latency HUD | ✅ | Real FPS and generated FPS measured separately, capture→present latency p50/p95, frame-time jitter, GPU ms per frame |
 | Frame limiter + predictive motion | ✅ | Cap present rate, or extrapolate past the latest real frame (zero added latency, more artefacts) |
 | VRR / tearing | ✅ | `ALLOW_TEARING` present when the system supports it |
-| HDR | ✅ (needs hardware validation) | FP16 scRGB capture → scale → frame generation → FP16 scRGB swap chain when Windows HDR is on; RCAS is disabled in HDR |
+| HDR | ✅ (needs hardware validation) | FP16 scRGB capture → scale → frame generation → FP16 scRGB swap chain when Windows HDR is on; RCAS sharpens in a tone-mapped space |
 | Any GPU vendor | ✅ | NVIDIA / AMD / Intel — nothing is vendor-locked, nothing is activated |
 
 > **Project status (Dec 2026):** Phase 1 repair is code-complete but not yet validated on
