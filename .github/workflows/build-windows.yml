@@ -133,7 +133,7 @@ jobs:
 
       - name: Unit tests (pacing / optical-flow math)
         shell: bash
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release -V   # -V: keep the GPU test measurements in the log
 
       - name: Smoke checks
         shell: bash
