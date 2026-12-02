@@ -47,10 +47,10 @@ Ordered by impact on image quality and latency.
 6. **Latency**: optional frame-latency 1 with tearing, "present as late as possible" scheduling
    from measured GPU time, Reflex-style source-side hints are *not* available to a capture tool —
    document the floor honestly
-7. **Pacing**: present-time feedback (`GetFrameStatistics` / DXGI present stats) to correct
-   the schedule against real scanout; VRR-aware cadence
+7. **Pacing**: [x] present-time feedback (DXGI frame statistics → measured refresh Hz, submit→scanout and capture→scanout latency; Adaptive FG targets the measured rate). [ ] VRR-aware cadence
 8. **HDR**: FP16 capture (WGC `R16G16B16A16Float`), scRGB pipeline, HDR10 swapchain + metadata
-9. **Multi-monitor**: follow the target across monitors; pick output monitor in the UI
+9. **Multi-monitor**: [x] follow the target across monitors; [x] pick the output monitor in the UI
+- **Performance-adaptive quality** (from the v0.2 list): [x] GPU-budget governor ("Auto quality") steps the flow preset down/up from measured GPU time
 10. **Dual GPU**: render on dGPU, present on the iGPU-attached panel (cross-adapter copy cost
     measured), or the reverse for laptops in hybrid mode
 11. **Upscalers**: AMD FSR 1 EASU (MIT, vendored with notice), true integer scaling mode is done;

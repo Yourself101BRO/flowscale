@@ -110,3 +110,21 @@ then bilateral, 1 px jitter + 5 % outliers): EPE object 0.709 → 0.404 px, back
 0.579 → 0.297 px, boundary cells 0.957 → 0.521 px.
 
 GPU cost of the added passes: **not measured** (needs hardware; the HUD shows it).
+
+### 2026-12-02 — Phase 2.3 follow-ups, 2.4, 2.5, scanout feedback
+
+- **Flow robustness.** On the white-noise (6,3) translation the GPU went from 13/448 cells (single
+  coarse seed) → 165 (multi-candidate seeds + zero search) → 99 (full-res stage + plain bilateral
+  spread surviving outliers) → **pass, ≥ 95 %** (anti-aliased [1 3 3 1] pyramid, outlier-safe
+  bilateral with a flow-similarity term, zero sweep at full res; CI run 46932715328, all 29 GPU
+  checks green). CPU test: a surviving 3×3 outlier cluster spreads into its ring without the
+  similarity term (ring EPE 6.052 px) but not with it (0.273 px).
+- **Phase 2.4 — Auto quality** (GPU-budget governor, default on): FlowScale's measured GPU time is
+  kept under 25 % of wall-clock GPU time by stepping the preset; unit-tested hysteresis.
+- **Scanout feedback:** DXGI frame statistics → measured refresh rate and capture→scanout latency
+  (HUD: "capture→screen"); Adaptive FG targets the measured rate. Unit-tested on a simulated
+  143.98 Hz display. On hardware: PENDING (depends on the OS reporting statistics for a
+  windowed flip-model swap chain; the HUD falls back to submit latency otherwise).
+- **Phase 2.5 — Multi-monitor:** output monitor picker; follow-the-game restarts output on the
+  monitor the game moved to. PENDING hardware check.
+- CI now runs ctest verbosely so GPU measurements are in every log.
