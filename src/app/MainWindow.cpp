@@ -60,6 +60,7 @@ namespace lay {
     constexpr int OverlayH = 206;
     constexpr int Gap      = 10;
     constexpr int TabsH    = 34;
+    constexpr int TitleGap = 18;     // tab panels have no title: content starts this much higher
 }
 
 static bool InR(const RECT& r, int x, int y) {
@@ -515,7 +516,7 @@ void MainWindow::Layout() {
         for (int i = 0; i < 3; ++i)
             geo_.tabs[i] = { mx + i * tw, y, i == 2 ? mx + mw : mx + (i + 1) * tw, y + Dp(lay::TabsH) };
     }
-    const int contentY = y + Dp(lay::TabsH + 8);
+    const int contentY = y + Dp(lay::TabsH + 8 - lay::TitleGap);
     {   // SCALING
         const int p = contentY;
         geo_.slScale = { mx + Dp(lay::PanelPad), p + Dp(104), mx + mw - Dp(lay::PanelPad), p + Dp(124) };
@@ -743,12 +744,12 @@ void MainWindow::PaintMain() {
             Txt(r, names[i], fTinyC_.Get(), tab_ == i ? pal::Text : pal::Text2);
         }
     }
-    y += Dp(lay::TabsH + 8);
+    y += Dp(lay::TabsH + 8 - lay::TitleGap);
     const int contentY = y;
 
     // ---- SCALING ----
     if (tab_ == 0) {
-    panel(y, Dp(lay::ScaleH), nullptr);          // the tab names it
+    panel(y + Dp(lay::TitleGap), Dp(lay::ScaleH - lay::TitleGap), nullptr);   // the tab names it
     {
         const int p = y;
         const int half = (mw - 2 * Dp(lay::PanelPad) - Dp(12)) / 2;
@@ -774,7 +775,7 @@ void MainWindow::PaintMain() {
     // ---- FRAME GENERATION ----
     y = contentY;
     if (tab_ == 1) {
-    panel(y, Dp(lay::FgH), nullptr);
+    panel(y + Dp(lay::TitleGap), Dp(lay::FgH - lay::TitleGap), nullptr);
     {
         const int p = y;
         const int half = (mw - 2 * Dp(lay::PanelPad) - Dp(12)) / 2;
@@ -811,7 +812,7 @@ void MainWindow::PaintMain() {
     // ---- OUTPUT & AUTOMATION ----
     y = contentY;
     if (tab_ == 2) {
-    panel(y, Dp(lay::OverlayH), nullptr);
+    panel(y + Dp(lay::TitleGap), Dp(lay::OverlayH - lay::TitleGap), nullptr);
     {
         const int p = y;
         Txt({ mx + Dp(lay::PanelPad), p + Dp(34), geo_.swHud.left - Dp(10), p + Dp(58) },

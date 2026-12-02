@@ -178,3 +178,16 @@ PENDING above (GPU cost, real latency, VRR with the click-through window, HDR lo
 - All pure logic (shortcut text, GPU counter aggregation, recommendations, game detection,
   auto-start policy, PNG encoder) is unit-tested; Windows-side behaviour of 3.2 / 3.4 / 3.5 is
   PENDING on real hardware.
+
+### 2026-12-02 — UI polish driven by CI screenshots
+
+`FlowScale.exe --ui-screenshot ui.png` renders every settings tab to `ui-0/1/2.png`; CI uploads
+them (artifact `ui-screenshot`). First real look at the UI found and fixed:
+
+| Screenshot (run) | Problem | Fix |
+|---|---|---|
+| 46935748200 | All seven dropdowns invisible (D2D paint covered the native controls) | `WS_CLIPCHILDREN` |
+| 46935748200 | Window 970 px tall, cut off on a 768 px screen | TARGET + three tabs, 562 px |
+| 46935748200 | Button labels off-centre; legend text wrapping | centred format; shorter label |
+| 46937064878 | Brown control backgrounds (RGB vs GDI BGR) and white control frames | `Gdi()` colour conversion; `DarkMode_CFD` theme |
+| 46937064878 | Tab panels repeated the tab name; stale overlay label | titles removed, label updated |
