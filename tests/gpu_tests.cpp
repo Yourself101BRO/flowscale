@@ -135,6 +135,55 @@ static Field ReadFlow(Device& dev, ID3D11Texture2D* src) {
     return f;
 }
 
+struct Gray { int w = 0, h = 0; std::vector<float> v; };
+static Gray ReadR8(Device& dev, ID3D11Texture2D* src) {
+    D3D11_TEXTURE2D_DESC d{};
+    src->GetDesc(&d);
+    auto st = Staging(dev, src);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    ThrowIfFailed(dev.Ctx()->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m), "map r8");
+    Gray g; g.w = int(d.Width); g.h = int(d.Height); g.v.resize(size_t(g.w) * g.h);
+    for (int y = 0; y < g.h; ++y) {
+        const uint8_t* row = static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch;
+        for (int x = 0; x < g.w; ++x) g.v[size_t(y) * g.w + x] = row[x] / 255.f;
+    }
+    dev.Ctx()->Unmap(st.Get(), 0);
+    return g;
+}
+
+// CPU emulation of flow_coarse.hlsl on read-back quarter lumas: field on `to`
+// cells pointing to -> from, in source px.
+static Field CoarseOnCpu(const Gray& from, const Gray& to, int gw, int gh, int step, int R) {
+    Field f; f.w = gw; f.h = gh; f.u.assign(size_t(gw) * gh, 0); f.v.assign(size_t(gw) * gh, 0);
+    auto at = [](const Gray& g, int x, int y) {
+        x = std::clamp(x, 0, g.w - 1); y = std::clamp(y, 0, g.h - 1);
+        return g.v[size_t(y) * g.w + x];
+    };
+    for (int gy = 0; gy < gh; ++gy) for (int gx = 0; gx < gw; ++gx) {
+        const int cx = (gx * step + step / 2) >> 2, cy = (gy * step + step / 2) >> 2;
+        float best = 1e9f; int bx = 0, by = 0;
+        for (int dy = -R; dy <= R; ++dy) for (int dx = -R; dx <= R; ++dx) {
+            float sad = 0;
+            for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i)
+                sad += std::fabs(at(from, cx + dx + i, cy + dy + j) - at(to, cx + i, cy + j));
+            if (sad < best) { best = sad; bx = dx; by = dy; }
+        }
+        f.u[size_t(gy) * gw + gx] = float(bx * 4); f.v[size_t(gy) * gw + gx] = float(by * 4);
+    }
+    return f;
+}
+
+static void PrintField(const char* name, const Field& f) {
+    double su = 0, sv = 0; float mnU = 1e9f, mxU = -1e9f, mnV = 1e9f, mxV = -1e9f;
+    for (size_t i = 0; i < f.u.size(); ++i) {
+        su += f.u[i]; sv += f.v[i];
+        mnU = std::min(mnU, f.u[i]); mxU = std::max(mxU, f.u[i]);
+        mnV = std::min(mnV, f.v[i]); mxV = std::max(mxV, f.v[i]);
+    }
+    printf("    %-18s mean (%.2f, %.2f)  u[%.1f, %.1f]  v[%.1f, %.1f]\n", name,
+           su / double(f.u.size()), sv / double(f.u.size()), mnU, mxU, mnV, mxV);
+}
+
 // Mean / max absolute difference over pixels where mask(x, y) is true.
 template <typename Mask>
 static void Diff(const Img& a, const Img& b, Mask mask, double* mae, double* maxe) {
@@ -248,6 +297,12 @@ static void TestFrameGen(Device& dev) {
         const Img im = Noise(W, H, 7);
         Img q = im; for (auto& v : q.px) v = Q8(v);
         FeedPair(dev, fg, im, im);
+        {
+            const Gray a = ReadR8(dev, fg.Luma(false, 2)), c = ReadR8(dev, fg.Luma(true, 2));
+            double d = 0; for (size_t i = 0; i < a.v.size(); ++i) d = std::max(d, double(std::fabs(a.v[i] - c.v[i])));
+            printf("  static: quarter-luma prev vs cur max diff %.4f\n", d);
+            PrintField("static final bwd", ReadFlow(dev, fg.BackwardFlow()));
+        }
         for (double t : { 0.25, 0.5, 0.75 }) {
             double mae, mx; Diff(ReadColor(dev, fg.Generate(t)), q, All, &mae, &mx);
             printf("  static t=%.2f          max %.5f\n", t, mx);
@@ -277,6 +332,30 @@ static void TestFrameGen(Device& dev) {
         }
         printf("  translation (%d,%d): backward %d/%d cells, forward %d/%d cells within 0.75 px\n",
                dx, dy, okB, n, okF, n);
+        // ---- stage-by-stage diagnostics (printed always; they localize failures)
+        for (int lvl = 0; lvl < 3; ++lvl) {
+            const Gray a = ReadR8(dev, fg.Luma(false, lvl)), c = ReadR8(dev, fg.Luma(true, lvl));
+            float mn = 1, mx = 0; double mean = 0;
+            for (float v : c.v) { mn = std::min(mn, v); mx = std::max(mx, v); mean += v; }
+            printf("    luma L%d %dx%d  cur range [%.3f, %.3f] mean %.3f\n", lvl, c.w, c.h, mn, mx, mean / double(c.v.size()));
+            CHECK_MSG(mx - mn > 0.05f, "luma level %d is flat", lvl);
+            (void)a;
+        }
+        {
+            const Gray qa = ReadR8(dev, fg.Luma(false, 2)), qc = ReadR8(dev, fg.Luma(true, 2));
+            // Last estimated direction is forward: from = cur (b_), to = prev (a_).
+            const Field cpu = CoarseOnCpu(qc, qa, b.w, b.h, fg.GridStep(), 12);
+            const Field gpu = ReadFlow(dev, fg.CoarseScratch());
+            int same = 0;
+            for (size_t i = 0; i < cpu.u.size(); ++i) same += cpu.u[i] == gpu.u[i] && cpu.v[i] == gpu.v[i];
+            printf("    coarse fwd: GPU == CPU emulation in %d/%zu cells\n", same, cpu.u.size());
+            PrintField("coarse fwd (CPU)", cpu);
+            PrintField("coarse fwd (GPU)", gpu);
+            PrintField("refined fwd (GPU)", ReadFlow(dev, fg.RefinedScratch()));
+            PrintField("final fwd (GPU)", f);
+            PrintField("final bwd (GPU)", b);
+            CHECK_MSG(same >= int(cpu.u.size()) * 95 / 100, "coarse GPU/CPU agree %d/%zu", same, cpu.u.size());
+        }
         CHECK_MSG(okB >= n * 95 / 100 && okF >= n * 95 / 100, "bwd %d fwd %d of %d", okB, okF, n);
     }
 

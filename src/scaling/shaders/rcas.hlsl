@@ -35,5 +35,7 @@ void main(uint3 dt : SV_DispatchThreadID)
     const float lobe = max(-kLobeLimit, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * saturate(sharpen);
 
     const float3 outC = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
-    dst[dt.xy] = float4(saturate(outC), 1.0);
+    // The lobe limit above only keeps the result inside [0, 1]; clamp to the
+    // local range as well so a hard edge never gains a halo (GPU-tested).
+    dst[dt.xy] = float4(clamp(outC, min(mn4, e), max(mx4, e)), 1.0);
 }

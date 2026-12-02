@@ -75,6 +75,15 @@ public:
     // Read-only views for tests/diagnostics: final (median-filtered) fields,
     // R16G16_FLOAT, one texel per flow cell, values in source px.
     ID3D11Texture2D* BackwardFlow() const { return bwd_.tex.Get(); }
+    // Diagnostics: luma pyramid level (0 full, 1 half, 2 quarter) of the
+    // previous (cur=false) or latest (cur=true) frame; raw coarse / refined
+    // scratch fields of the LAST direction estimated (the forward one).
+    ID3D11Texture2D* Luma(bool cur, int level) const {
+        const YChain& y = cur ? b_ : a_;
+        return level == 0 ? y.full.Get() : level == 1 ? y.half.Get() : y.quart.Get();
+    }
+    ID3D11Texture2D* CoarseScratch()  const { return flowA_.tex.Get(); }
+    ID3D11Texture2D* RefinedScratch() const { return flowB_.tex.Get(); }
     ID3D11Texture2D* ForwardFlow()  const { return fwd_.tex.Get(); }
     int              GridStep()     const { return gridStep_; }
     uint32_t    Width()  const { return w_; }
