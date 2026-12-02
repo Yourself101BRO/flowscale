@@ -7,6 +7,7 @@ has not been run yet. Benchmarks are never estimated — only measured numbers g
 
 | Check | Status | How |
 |---|---|---|
+| GPU tests on WARP (real HLSL passes, `tests/gpu_tests.cpp`) | see session log (CI runs) | `ctest` in Windows CI |
 | Portable unit tests (pacer, geometry, flow/sampler math) | ✅ pass (macOS, 2026-12-02) | `cmake --build` + `fs_math_tests` |
 | Windows TU syntax check, standard + neural (stub SDK + real ORT 1.24.4 headers) | ✅ pass (macOS, 2026-12-02) | `bash scripts/syntax-check.sh --neural` |
 | MSVC build on GitHub Actions (standard + neural) | ✅ pass (run 46926456454, commit 5db5c38) | CI: build, unit tests, smoke checks, packaging; artifacts FlowScale-win64 / FlowScale-win64-neural |
@@ -82,3 +83,30 @@ Record results (pass/fail + HUD numbers + log excerpt) in the session log below.
   all 14 shaders compile with fxc cs_5_0 with zero warnings.
 - Cost: flow estimation now runs twice per real frame. GPU ms is reported in the HUD
   (`+ x ms flow`) — **not measured yet** on hardware.
+
+### 2026-12-02 — Phase 2.2–2.3 and the GPU test suite
+
+**GPU test suite (WARP, in CI).** `fs_gpu_tests` runs the real shaders on the Windows software
+rasterizer. What its first runs found and what was fixed (each number is from a CI log):
+
+| Finding (CI run) | Measured | Fix |
+|---|---|---|
+| RCAS overshoot (46930011052) | [0.149, 0.851] on a [0.2, 0.8] edge | kept FSR-style bounded overshoot; a local clamp made RCAS a no-op (max step 0.204 with/without, run 46930752422). Test bounds overshoot ≤ 15 % of the edge: measured 8 % |
+| Static frames not reproduced (46930011052) | max error 0.133 at t = 0.5 | sub-pixel fit skipped on exact matches → max error 0.00000 (46931426508) |
+| Flow on fine texture (46930752422) | (6,3) shift: 13/448 cells; GPU coarse == CPU emulation 640/640 (algorithm limit, not a shader bug) | multi-candidate seeding + always searching around zero motion (result: next run) |
+| HUD lock false positive (46930752422) | t = 0 error 0.188 inside moving texture | RGB comparison → 0.00000 (46931426508) |
+
+Measured on WARP, run 46931426508: scalers bit-exact on identity / integer / constant tests;
+moving square (16 px) MAE vs ground truth away from edges 0.0006 / 0.0001 / 0.0010 at
+t = 0.25 / 0.5 / 0.75 vs cross-fade 0.0107 / 0.0096 / 0.0111; HUD region MAE 0.2023 (lock off)
+→ 0.0000 (lock on). Synthetic scenes only — not real-game quality numbers.
+
+**Phase 2.2 — HUD / text lock** (switch "Protect HUD / text", default on). CPU test: HUD MAE
+0.377 → 0.000 with moving background unchanged. Known trade-off: a tiny, fast object that
+crosses a detailed static area within one frame interval can be suppressed there.
+
+**Phase 2.3 — edge-aware flow smoothing** (joint bilateral after the median). CPU test (median
+then bilateral, 1 px jitter + 5 % outliers): EPE object 0.709 → 0.404 px, background
+0.579 → 0.297 px, boundary cells 0.957 → 0.521 px.
+
+GPU cost of the added passes: **not measured** (needs hardware; the HUD shows it).

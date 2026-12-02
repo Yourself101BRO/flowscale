@@ -29,13 +29,14 @@ Ordered by impact on image quality and latency.
 1. **Motion estimation quality**
    - [x] Bidirectional flow (prev→cur and cur→prev) with forward–backward consistency → occlusion
    - [x] Proper intermediate-time positions (fixed-point solve per side instead of cur-anchored sampling)
-   - [x] Outlier removal (3×3 median); [ ] edge-aware smoothing guided by luma edges
+   - [x] Outlier removal (3×3 median); [x] edge-aware (joint bilateral) smoothing guided by luma
+   - [x] Multi-candidate seeding (coarse, temporal, zero, neighbours) + zero-motion search
    - Hierarchical search on a real 3–4 level pyramid; temporal flow prediction from the previous field
 2. **Occlusion, ghosting and disocclusion**: [x] per-pixel side selection from convergence +
    consistency (CPU reference reproduces ground truth on the moving-square test);
-   [ ] GPU golden-image test on WARP in CI; [ ] ghosting metric on real captured sequences
-3. **HUD / text preservation**: detect static, high-contrast UI regions (temporal stability +
-   edge density) and keep them from the nearest real frame instead of warping them
+   [x] GPU tests on WARP in CI (tests/gpu_tests.cpp); [ ] ghosting metric on real captured sequences
+3. **HUD / text preservation**: [x] static-detail lock (pixel identical in both frames + strong
+   local detail → shown unwarped), switchable; CPU + GPU tested
 4. **NVIDIA Optical Flow SDK investigation** (RTX 40 has the OFA). The NVOFA SDK is a
    proprietary NVIDIA SDK with its own licence and a D3D11/D3D12/CUDA interface. Plan: optional,
    runtime-loaded (no hard dependency), behind a vendor check, with the compute-shader flow as
