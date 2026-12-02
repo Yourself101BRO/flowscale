@@ -135,6 +135,13 @@ jobs:
         shell: bash
         run: ctest --test-dir build -C Release -V   # -V: keep the GPU test measurements in the log
 
+      - name: Benchmark smoke run (WARP, quick — numbers NOT representative)
+        shell: bash
+        run: |
+          cd build/Release
+          ./fs_bench.exe --warp --quick --out bench-warp
+          test -f bench-warp.md && test -f bench-warp.json
+
       - name: Smoke checks
         shell: bash
         run: |

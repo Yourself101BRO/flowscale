@@ -166,6 +166,16 @@ if (WIN32 AND FLOWSCALE_BUILD_TESTS)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 ${CMAKE_SOURCE_DIR}/src/framegen/shaders $<TARGET_FILE_DIR:fs_gpu_tests>/shaders/framegen)
     add_test(NAME gpu_tests COMMAND fs_gpu_tests)
+
+    # GPU benchmark: per-pass GPU time at real resolutions (shipped with the app).
+    add_executable(fs_bench tests/bench.cpp
+        src/util/Paths.cpp src/core/Settings.cpp
+        src/gfx/Device.cpp src/gfx/CShader.cpp
+        src/scaling/ScalerChain.cpp src/framegen/FrameGen.cpp)
+    target_include_directories(fs_bench PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(fs_bench PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_compile_options(fs_bench PRIVATE /permissive- /W4 /EHsc)
+    target_link_libraries(fs_bench PRIVATE d3d11 dxgi d3dcompiler shell32 nlohmann_json::nlohmann_json)
 endif()
 
 if (TARGET FlowScale)

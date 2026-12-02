@@ -40,6 +40,7 @@ SRCS=(
   src/neural/NeuralEngine.cpp
   src/util/Paths.cpp
   tests/gpu_tests.cpp
+  tests/bench.cpp
 )
 
 WITH_NEURAL=0
