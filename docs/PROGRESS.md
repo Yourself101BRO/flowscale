@@ -130,3 +130,14 @@ GPU cost of the added passes: **not measured** (needs hardware; the HUD shows it
 - **Phase 2.5 — Multi-monitor:** output monitor picker; follow-the-game restarts output on the
   monitor the game moved to. PENDING hardware check.
 - CI now runs ctest verbosely so GPU measurements are in every log.
+
+### 2026-12-02 — FSR 1, NVIDIA OFA investigation, virtual cursor
+
+- **AMD FSR 1 (EASU)** upscaler: AMD's headers vendored unmodified (v1.0.2, MIT). CI run
+  46933628565: compiles with fxc, constant colour preserved exactly, 3× gradient max error
+  0.0039 (one 8-bit step, same as bilinear / Lanczos / FS1); 34/34 GPU checks.
+- **NVIDIA Optical Flow Accelerator**: investigated, see [NVOFA.md](NVOFA.md). Public headers are
+  BSD-3 but CUDA-only; the D3D11 header needs the SDK download + NVIDIA licence acceptance.
+  **Blocked on a decision by the user** (route A or B in NVOFA.md).
+- **Virtual cursor** (experimental, off by default) for windowed games; mapping math unit-tested;
+  released automatically on Alt+Tab and on crash. Runtime behaviour PENDING hardware testing.

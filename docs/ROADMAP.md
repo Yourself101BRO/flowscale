@@ -53,9 +53,9 @@ Ordered by impact on image quality and latency.
 - **Performance-adaptive quality** (from the v0.2 list): [x] GPU-budget governor ("Auto quality") steps the flow preset down/up from measured GPU time
 10. **Dual GPU**: render on dGPU, present on the iGPU-attached panel (cross-adapter copy cost
     measured), or the reverse for laptops in hybrid mode
-11. **Upscalers**: AMD FSR 1 EASU (MIT, vendored with notice), true integer scaling mode is done;
+11. **Upscalers**: [x] AMD FSR 1 EASU (MIT, vendored unmodified, GPU-tested), [x] integer scaling mode;
     evaluate xBR/ScaleFX-style pixel-art scalers
-12. **Cursor mapping** for windowed games (scaled cursor + input coordinate mapping)
+12. **Cursor mapping** for windowed games — [x] experimental virtual cursor (off by default): real cursor confined to the game, system cursor hidden, cursor drawn scaled on the output, released on Alt+Tab, restored on crash; PENDING hardware testing (incl. whether `GetCursorInfo` still reports the shape while the Magnification API hides it)
 
 ## Phase 3 — User experience
 
