@@ -18,13 +18,13 @@ Scaling, plus things LS does not give you.
 |---|---|---|
 | Frame generation (flow-based, no ML) | ✅ x2–x8 + Adaptive | Coarse-to-fine block-matching optical flow, occlusion-aware warping; Adaptive fills the display refresh |
 | Neural frame interpolation (trainable) | 🚧 experimental | Training pipeline + ONNX/DirectML session code exist; **not yet connected to the renderer, no model ships** (see docs/ROADMAP.md) |
-| Upscalers | Nearest, Bilinear, Sharp Bilinear, Lanczos-3, FS1 (edge-adaptive), RCAS/CAS sharpening | All original implementations in HLSL compute; Fit / Stretch / Integer / Custom output modes |
+| Upscalers | Nearest, Bilinear, Sharp Bilinear, Lanczos-3, FS1 (edge-adaptive), **AMD FSR 1 (EASU)**, RCAS/CAS sharpening | All original implementations in HLSL compute; Fit / Stretch / Integer / Custom output modes |
 | **User shaders** | ✅ | Drop any `.hlsl` compute shader into `shaders\user`, press REFRESH to list it, Ctrl+Alt+F5 reloads it live |
 | Per-game profiles | ✅ | Auto-matched by executable name or window title, stored as JSON |
 | Latency HUD | ✅ | Real FPS and generated FPS measured separately, capture→present latency p50/p95, frame-time jitter, GPU ms per frame |
 | Frame limiter + predictive motion | ✅ | Cap present rate, or extrapolate past the latest real frame (zero added latency, more artefacts) |
 | VRR / tearing | ✅ | `ALLOW_TEARING` present when the system supports it |
-| HDR | 🚧 planned | Not implemented yet (SDR pipeline); see docs/ROADMAP.md |
+| HDR | ✅ (needs hardware validation) | FP16 scRGB capture → scale → frame generation → FP16 scRGB swap chain when Windows HDR is on; RCAS is disabled in HDR |
 | Any GPU vendor | ✅ | NVIDIA / AMD / Intel — nothing is vendor-locked, nothing is activated |
 
 > **Project status (Dec 2026):** Phase 1 repair is code-complete but not yet validated on

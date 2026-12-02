@@ -95,7 +95,9 @@ Borderless `WS_POPUP` window covering the target monitor: topmost, **click-throu
 discard RGBA8 swapchain, waitable object with **max frame latency = 1**, `ALLOW_TEARING` when
 the system supports it (VRR switch). Each present clears the back buffer and copies the scaled
 image into the output rectangle (Fit / Stretch / Integer / Custom, `src/core/ScaleMath.h`).
-HDR is not implemented yet (SDR pipeline); see ROADMAP Phase 2.
+HDR (setting on + Windows HDR on for that monitor): the swap chain is R16G16B16A16_FLOAT in
+linear scRGB, capture is FP16, scaling and frame generation run in RGBA16F and keep values above
+1.0; motion is estimated on a perceptual luma; RCAS is off (its limiter assumes [0, 1]).
 
 ## Threading model
 

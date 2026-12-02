@@ -141,3 +141,10 @@ GPU cost of the added passes: **not measured** (needs hardware; the HUD shows it
   **Blocked on a decision by the user** (route A or B in NVOFA.md).
 - **Virtual cursor** (experimental, off by default) for windowed games; mapping math unit-tested;
   released automatically on Alt+Tab and on crash. Runtime behaviour PENDING hardware testing.
+
+### 2026-12-02 — Phase 2.7: HDR
+
+- FP16 scRGB end to end when "HDR output" is on and the output monitor is in Windows HDR mode
+  (detected via `IDXGIOutput6::GetDesc1`); otherwise SDR. GPU tests on WARP cover FP16 scaling
+  (constant 3.5 through four scalers) and FP16 frame generation (highlight 4.5 preserved,
+  t = 1 exact). On an HDR display: PENDING.

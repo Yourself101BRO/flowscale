@@ -33,7 +33,7 @@ Legend: ✅ fixed · 🟡 partially fixed / needs hardware verification · ❌ o
 | B9 | BGRA8 used as typed-UAV target (optional on D3D11 hardware). | ✅ RGBA8 work/output textures; format support logged |
 | B10 | SRVs/UAVs created and destroyed every frame; HUD rebuilt its D2D bitmap and a brush every frame. | ✅ cached |
 | B11 | `ThrowIfFailed(Present)` on the present thread → uncaught exception → **process abort** on any device removal / TDR. | ✅ result codes; loop exits cleanly and UI stops |
-| B12 | HDR toggle did nothing (Start always passed `tryHdr=false`). | 🟡 removed from the UI; HDR pipeline is roadmap P2 |
+| B12 | HDR toggle did nothing (Start always passed `tryHdr=false`). | ✅ Phase 2.7: real FP16 scRGB pipeline (GPU-tested on WARP); PENDING validation on an HDR display |
 
 ## C. Frame generation
 
