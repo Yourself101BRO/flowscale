@@ -21,6 +21,8 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item $exe $stage\
 $bench = Join-Path $BuildDir "fs_bench.exe"
 if (Test-Path $bench) { Copy-Item $bench $stage\ }
+$quality = Join-Path $BuildDir "fs_quality.exe"
+if (Test-Path $quality) { Copy-Item $quality $stage\ }
 if (Test-Path (Join-Path $BuildDir "shaders")) { Copy-Item -Recurse (Join-Path $BuildDir "shaders") $stage\shaders }
 if (Test-Path (Join-Path $BuildDir "models"))  { Copy-Item -Recurse (Join-Path $BuildDir "models")  $stage\models  }
 if (Test-Path (Join-Path $BuildDir "licenses")) { Copy-Item -Recurse (Join-Path $BuildDir "licenses") $stage\licenses }

@@ -41,6 +41,7 @@ SRCS=(
   src/util/Paths.cpp
   tests/gpu_tests.cpp
   tests/bench.cpp
+  tests/quality.cpp
 )
 
 WITH_NEURAL=0

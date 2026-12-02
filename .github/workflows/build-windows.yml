@@ -142,6 +142,13 @@ jobs:
           ./fs_bench.exe --warp --quick --out bench-warp
           test -f bench-warp.md && test -f bench-warp.json
 
+      - name: Frame-generation quality self-test (fs_quality --synthetic, WARP)
+        shell: bash
+        run: |
+          cd build/Release
+          ./fs_quality.exe --synthetic --warp --frames 9 --out quality-synthetic
+          test -f quality-synthetic.md && cat quality-synthetic.md
+
       - name: Smoke checks
         shell: bash
         run: |

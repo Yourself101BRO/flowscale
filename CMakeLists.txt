@@ -176,6 +176,16 @@ if (WIN32 AND FLOWSCALE_BUILD_TESTS)
     target_compile_definitions(fs_bench PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
     target_compile_options(fs_bench PRIVATE /permissive- /W4 /EHsc)
     target_link_libraries(fs_bench PRIVATE d3d11 dxgi d3dcompiler shell32 nlohmann_json::nlohmann_json)
+
+    # Frame-generation quality harness: generated vs held-out real frames.
+    add_executable(fs_quality tests/quality.cpp
+        src/util/Paths.cpp src/core/Settings.cpp
+        src/gfx/Device.cpp src/gfx/CShader.cpp
+        src/framegen/FrameGen.cpp src/capture/WGCCapture.cpp)
+    target_include_directories(fs_quality PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_definitions(fs_quality PRIVATE _WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_compile_options(fs_quality PRIVATE /permissive- /W4 /EHsc)
+    target_link_libraries(fs_quality PRIVATE d3d11 dxgi d3dcompiler dwmapi user32 ole32 shell32 windowsapp runtimeobject nlohmann_json::nlohmann_json)
 endif()
 
 if (TARGET FlowScale)

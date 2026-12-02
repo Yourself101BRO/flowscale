@@ -17,6 +17,7 @@
 #include "../src/core/GameDetect.h"
 #include "../src/core/PngWriter.h"
 #include "../src/core/SessionLog.h"
+#include "../src/core/ImageMetrics.h"
 
 #include <algorithm>
 #include <cmath>
@@ -836,6 +837,41 @@ static void TestSessionLog() {
     CHECK(fs::Summarize({}).samples == 0);
 }
 
+// --------------------------------------------------------- image metrics --
+static void TestImageMetrics() {
+    using namespace fs::metrics;
+    const int W = 96, H = 64;
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> u(0.f, 1.f);
+    std::normal_distribution<float> noise(0.f, 0.05f);
+    Luma a; a.w = W; a.h = H; a.v.resize(size_t(W) * H);
+    for (auto& v : a.v) v = u(rng);
+    CHECK(std::isinf(Psnr(a, a)));
+    CHECK(Near(Ssim(a, a), 1.0, 1e-9));
+    CHECK(Near(WorstTileMae(a, a), 0.0, 1e-12));
+    // Additive noise sigma 0.05 -> MSE ~0.0025 -> PSNR ~26 dB.
+    Luma b = a;
+    for (auto& v : b.v) v += noise(rng);
+    const double p = Psnr(a, b);
+    CHECK(p > 25.0 && p < 27.0);
+    // Blur lowers SSIM more than its effect on PSNR suggests; SSIM stays in (0, 1).
+    Luma c = a;
+    for (int y = 1; y < H - 1; ++y) for (int x = 1; x < W - 1; ++x) {
+        float s2 = 0; for (int j = -1; j <= 1; ++j) for (int i = -1; i <= 1; ++i) s2 += a.v[size_t(y + j) * W + x + i];
+        c.v[size_t(y) * W + x] = s2 / 9.f;
+    }
+    const double ss = Ssim(a, c);
+    CHECK(ss > 0.0 && ss < 0.8);
+    // A local artefact (one 16x16 tile wrong) barely moves PSNR but dominates WorstTileMae.
+    Luma d = a;
+    for (int y = 16; y < 32; ++y) for (int x = 32; x < 48; ++x) d.v[size_t(y) * W + x] = 1.f - d.v[size_t(y) * W + x];
+    CHECK(WorstTileMae(a, d) > 0.2);
+    // Channel order: BGRA vs RGBA read the same image.
+    const uint8_t px[8] = { 10, 20, 200, 255, 200, 20, 10, 255 };   // BGRA red-ish, then RGBA red-ish
+    const Luma l1 = FromBytes(px, 1, 1, 4, true), l2 = FromBytes(px + 4, 1, 1, 4, false);
+    CHECK(Near(l1.v[0], l2.v[0], 1e-6));
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -873,6 +909,7 @@ int main() {
     TestGameDetect();
     TestPngWriter();
     TestSessionLog();
+    TestImageMetrics();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();
