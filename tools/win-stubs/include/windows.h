@@ -495,3 +495,5 @@ inline HANDLE LocalFree(HANDLE) { return nullptr; }
 #define WS_CLIPCHILDREN 0x02000000L
 #define SW_SHOWNA 8
 inline BOOL InflateRect(RECT*, int, int) { return FALSE; }
+struct SYSTEMTIME { WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds; };
+inline void GetLocalTime(SYSTEMTIME* st) { if (st) *st = SYSTEMTIME{}; }

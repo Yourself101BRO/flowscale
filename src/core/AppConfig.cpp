@@ -11,8 +11,9 @@ namespace fs {
 
 using json = nlohmann::json;
 
-static const wchar_t* kActionNames[] = { L"Start / Stop", L"Cycle frame gen", L"Toggle overlay", L"Reload shader" };
-static const char*    kActionKeys[]  = { "startStop", "cycleFrameGen", "toggleHud", "reloadShader" };
+static const wchar_t* kActionNames[] = { L"Start / Stop", L"Cycle frame gen", L"Toggle overlay", L"Reload shader",
+                                        L"Record session" };
+static const char*    kActionKeys[]  = { "startStop", "cycleFrameGen", "toggleHud", "reloadShader", "recordSession" };
 
 const wchar_t* AppConfig::ActionName(HotkeyAction a) { return kActionNames[size_t(a)]; }
 

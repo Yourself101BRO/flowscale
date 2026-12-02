@@ -9,6 +9,8 @@
 #include "core/Engine.h"
 #include "core/AppConfig.h"
 #include "core/GameDetect.h"
+#include "core/SessionLog.h"
+#include <cstdio>
 #include "core/Profile.h"
 #include "gfx/GpuMonitor.h"
 #include <d2d1_1.h>
@@ -146,6 +148,14 @@ private:
     std::wstring screenshotPath_;
     bool    SaveScreenshot(const std::wstring& path);   // client area -> PNG
     AutoStarter autoStarter_;
+    // Session recording (Ctrl+Alt+R by default): 1 row/s to a CSV.
+    FILE*       recFile_ = nullptr;
+    double      recStart_ = 0.0;
+    std::wstring recPath_;
+    std::vector<SessionSample> recSamples_;
+    void    StartRecording();
+    void    StopRecording();
+    void    RecordSample();
     void    OnDetectTick();                              // automatic game detection (2 Hz)
     void    ConfigureAutoStart();
 };

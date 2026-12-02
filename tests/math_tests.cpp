@@ -16,6 +16,7 @@
 #include "../src/core/Recommend.h"
 #include "../src/core/GameDetect.h"
 #include "../src/core/PngWriter.h"
+#include "../src/core/SessionLog.h"
 
 #include <algorithm>
 #include <cmath>
@@ -804,6 +805,37 @@ static void TestPngWriter() {
     CHECK(fs::png::WriteFile("fs_png_test.png", png));
 }
 
+// ----------------------------------------------------------- session log --
+static void TestSessionLog() {
+    fs::SessionSample a; a.t = 1; a.realFps = 60; a.outFps = 120; a.genFps = 60; a.latencyP50 = 12.5; a.gpuUtil = 71;
+    a.fg = "x2 \xC2\xB7 Balanced (auto)"; a.algo = "AMD FSR 1, \"EASU\"";
+    const std::string row = fs::SessionCsvRow(a);
+    // Same number of columns as the header; labels with commas/quotes are quoted.
+    auto cols = [](const std::string& line) {
+        int n = 1; bool q = false;
+        for (char c : line) { if (c == '"') q = !q; else if (c == ',' && !q) ++n; }
+        return n;
+    };
+    CHECK(cols(row) == cols(fs::SessionCsvHeader()));
+    CHECK(row.find("\"AMD FSR 1, \"\"EASU\"\"\"") != std::string::npos);
+    CHECK(row.find(",,") != std::string::npos);        // n/a scanout and display Hz are empty, not 0
+    // Summary: 200 one-second samples, 2 of them stutters at 20 fps.
+    std::vector<fs::SessionSample> v;
+    for (int i = 0; i < 200; ++i) {
+        fs::SessionSample s; s.t = i; s.realFps = (i == 50 || i == 150) ? 20 : 60; s.outFps = 2 * s.realFps;
+        s.genFps = s.realFps; s.latencyP50 = 10; s.gpuMs = 1.5; s.gpuUtil = 50;
+        v.push_back(s);
+    }
+    fs::SessionSample idle; idle.t = 200; v.push_back(idle);   // stopped presenting: ignored
+    const auto sum = fs::Summarize(v);
+    CHECK(sum.samples == 200);
+    CHECK(Near(sum.realFpsMean, (198 * 60 + 2 * 20) / 200.0, 1e-9));
+    CHECK(Near(sum.realFpsLow1, 20.0, 1e-9));           // worst 1 % = 2 samples, both 20 fps
+    CHECK(Near(sum.seconds, 200.0, 1e-9));
+    CHECK(Near(sum.gpuUtilMean, 50.0, 1e-9));
+    CHECK(fs::Summarize({}).samples == 0);
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -840,6 +872,7 @@ int main() {
     TestRecommend();
     TestGameDetect();
     TestPngWriter();
+    TestSessionLog();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();

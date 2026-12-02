@@ -10,7 +10,7 @@
 
 namespace fs {
 
-enum class HotkeyAction { StartStop = 0, CycleFrameGen, ToggleHud, ReloadShader, Count };
+enum class HotkeyAction { StartStop = 0, CycleFrameGen, ToggleHud, ReloadShader, RecordSession, Count };
 
 struct AppConfig {
     Settings defaults;                                     // the "Default" profile
@@ -19,6 +19,7 @@ struct AppConfig {
         { Hotkey::kCtrl | Hotkey::kAlt, 'G' },
         { Hotkey::kCtrl | Hotkey::kAlt, 'H' },
         { Hotkey::kCtrl | Hotkey::kAlt, 0x74 },           // F5
+        { Hotkey::kCtrl | Hotkey::kAlt, 'R' },            // record session
     } };
     // Automatic game detection (Phase 3): start scaling when a matching game
     // comes to the foreground.

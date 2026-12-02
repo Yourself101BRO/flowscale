@@ -206,6 +206,10 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             ApplySettingsLive();
         } else if (wp == 4) {                              // reload user shader
             Engine::I().RequestShaderReload();
+        } else if (wp == 5) {                              // record session
+            if (recFile_) StopRecording();
+            else if (running_) StartRecording();
+            else statusText_ = L"Start scaling first, then record";
         }
         InvalidateRect(hwnd_, nullptr, FALSE);
         return 0;
@@ -579,7 +583,7 @@ void MainWindow::Layout() {
     geo_.minus = { geo_.plus.left - Dp(30),          Dp(84), geo_.plus.left - Dp(6),  Dp(84) + Dp(24) };
     geo_.shaders = { Dp(20), crc.bottom - Dp(64), Dp(kSidebarW) - Dp(20), crc.bottom - Dp(34) };
     {
-        const int by = crc.bottom - Dp(160);
+        const int by = crc.bottom - Dp(176);
         for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i)
             geo_.hotkeyRows[i] = { Dp(20), by + int(i) * Dp(20) - Dp(2), Dp(kSidebarW) - Dp(12), by + int(i) * Dp(20) + Dp(17) };
     }
@@ -649,7 +653,7 @@ void MainWindow::PaintSidebar() {
     // profile rows
     for (size_t i = 0; i < geo_.profileRows.size(); ++i) {
         const RECT& r = geo_.profileRows[i];
-        if (r.bottom > crc.bottom - Dp(168)) break;      // keep legend visible
+        if (r.bottom > crc.bottom - Dp(192)) break;      // keep legend visible
         const bool sel = int(i) == selProfile_;
         if (sel)                         FillRound(r, Dpf(8), pal::Sel);
         else if (hover_ == HIT_PROFILE + int(i)) FillRound(r, Dpf(8), pal::Hover);
@@ -658,7 +662,7 @@ void MainWindow::PaintSidebar() {
     }
 
     // hotkeys legend
-    const int by = crc.bottom - Dp(160);
+    const int by = crc.bottom - Dp(176);
     rt_->DrawLine({ float(Dp(20)), float(by - Dp(12)) },
                   { float(W - Dp(20)), float(by - Dp(12)) }, Brush(pal::Border), 1.f);
     for (size_t i = 0; i < size_t(HotkeyAction::Count); ++i) {
@@ -860,7 +864,7 @@ int MainWindow::HitTest(int x, int y) const {
     RECT crc{};
     GetClientRect(hwnd_, &crc);                          // same cutoff as PaintSidebar
     for (size_t i = 0; i < geo_.profileRows.size(); ++i) {
-        if (geo_.profileRows[i].bottom > crc.bottom - Dp(168)) break;
+        if (geo_.profileRows[i].bottom > crc.bottom - Dp(192)) break;
         if (InR(geo_.profileRows[i], x, y)) return HIT_PROFILE + int(i);
     }
     return HIT_NONE;
@@ -1126,6 +1130,70 @@ bool MainWindow::SaveScreenshot(const std::wstring& path) {
     return ok;
 }
 
+static double NowSeconds() {
+    LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f);
+    return double(c.QuadPart) / double(f.QuadPart);
+}
+
+void MainWindow::StartRecording() {
+    const std::wstring dir = AppDataDir() + L"\\sessions";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    SYSTEMTIME st{}; GetLocalTime(&st);
+    wchar_t stamp[32];
+    swprintf_s(stamp, L"%04u%02u%02u-%02u%02u%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    std::wstring game;
+    const int sel = ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_TARGET));
+    if (sel >= 0 && sel < int(targets_.size())) game = targets_[size_t(sel)].exe;
+    for (auto& c : game) if (c == L'\\' || c == L'/' || c == L':' || c == L'.') c = L'_';
+    recPath_ = dir + L"\\" + stamp + (game.empty() ? L"" : L"-" + game) + L".csv";
+    if (_wfopen_s(&recFile_, recPath_.c_str(), L"wb") != 0 || !recFile_) {
+        recFile_ = nullptr;
+        statusText_ = L"Could not create " + recPath_;
+        return;
+    }
+    // Context first (as comment lines), then the header.
+    Settings s; CollectSettings(s);
+    std::string js = s.ToJson();                     // pretty JSON -> one comment line
+    for (auto& c : js) if (c == '\n' || c == '\r') c = ' ';
+    fprintf(recFile_, "# FlowScale %s session, GPU: %s\n# settings: %s\n%s\n", FS_VERSION,
+            WideToUtf8(Engine::I().AdapterName()).c_str(), js.c_str(), SessionCsvHeader().c_str());
+    recStart_ = NowSeconds();
+    recSamples_.clear();
+    statusText_ = L"Recording session \x2192 " + recPath_;
+    LOGI("recording session to %ls", recPath_.c_str());
+}
+
+void MainWindow::RecordSample() {
+    const HudState h = Engine::I().stats.Snapshot();
+    SessionSample s;
+    s.t = NowSeconds() - recStart_;
+    s.realFps = h.srcFps; s.outFps = h.outFps; s.genFps = h.genFps;
+    s.latencyP50 = h.latencyP50; s.latencyP95 = h.latencyP95; s.scanoutP50 = h.scanoutP50;
+    s.displayHz = h.displayHz; s.frameMs = h.frameTimeMs; s.jitterMs = h.pacingJitterMs;
+    s.gpuMs = h.gpuMs; s.gpuFlowMs = h.gpuFlowMs; s.gpuUtil = h.gpuUtil; s.gpuUtilOurs = h.gpuUtilOurs;
+    s.fg = WideToUtf8(h.fgLabel); s.algo = WideToUtf8(h.algoLabel);
+    recSamples_.push_back(s);
+    fprintf(recFile_, "%s\n", SessionCsvRow(s).c_str());
+    fflush(recFile_);
+}
+
+void MainWindow::StopRecording() {
+    if (!recFile_) return;
+    const SessionSummary m = Summarize(recSamples_);
+    fprintf(recFile_, "# summary: %d s, real fps mean %.1f (1%% low %.1f), output %.1f, generated %.1f, "
+                      "latency p50 %.2f ms, capture->scanout %.2f ms, jitter %.2f ms, GPU %.2f ms/frame, GPU util %.0f%%\n",
+            m.samples, m.realFpsMean, m.realFpsLow1, m.outFpsMean, m.genFpsMean, m.latencyP50Mean,
+            m.scanoutP50Mean, m.jitterMsMean, m.gpuMsMean, m.gpuUtilMean);
+    fclose(recFile_);
+    recFile_ = nullptr;
+    wchar_t buf[256];
+    swprintf_s(buf, L"Recorded %d s \x00B7 real %.1f fps (1%% low %.1f) \x00B7 out %.1f \x00B7 saved to sessions folder",
+               m.samples, m.realFpsMean, m.realFpsLow1, m.outFpsMean);
+    statusText_ = buf;
+    LOGI("session saved: %ls", recPath_.c_str());
+    InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void MainWindow::ConfigureAutoStart() {
     autoStarter_.Configure({ config_.autoStartProfiled, config_.autoStartFullscreen, double(config_.autoStartDelaySec) });
 }
@@ -1323,6 +1391,7 @@ void MainWindow::StartEngine() {
 }
 
 void MainWindow::StopEngine() {
+    if (recFile_) StopRecording();
     Engine::I().Stop();
     gpuMon_.Close();
     statusText_.clear();
@@ -1331,6 +1400,7 @@ void MainWindow::StopEngine() {
 
 void MainWindow::UpdateStatus() {
     running_ = Engine::I().Running();
+    if (recFile_ && running_) RecordSample();
     if (running_) {
         const GpuUtilization u = gpuMon_.Sample(Engine::I().AdapterLuid());
         if (u.valid) Engine::I().stats.SetGpuUtilization(float(u.total), float(u.ours));
