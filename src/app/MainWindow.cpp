@@ -4,7 +4,7 @@
 // window (background, sidebar, panels, sliders, switches, accent button).
 // Native widgets survive only where the OS is genuinely better: the four
 // combo boxes (keyboard nav + long lists) and the FPS-cap edit — both
-// restyled dark via owner-draw + the DarkMode_Explorer theme class.
+// restyled dark via owner-draw + the DarkMode_CFD theme class.
 #include "app/MainWindow.h"
 #include "core/Recommend.h"
 #include "core/PngWriter.h"
@@ -39,6 +39,13 @@ namespace pal {
     constexpr unsigned Sel     = 0x28394E;   // selected profile row
     constexpr unsigned Track   = 0x3A3B42;   // slider track / switch off
     constexpr unsigned ComboTx = 0xE4E4E8;
+}
+
+// The palette is 0xRRGGBB (Direct2D's ColorF). GDI COLORREF is 0x00BBGGRR:
+// convert before handing colours to native controls (CI screenshot showed the
+// swapped channels as brown backgrounds).
+static constexpr COLORREF Gdi(unsigned rgb) {
+    return COLORREF(((rgb >> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16));
 }
 
 // Layout metrics (logical 96-dpi pixels).
@@ -239,8 +246,8 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORLISTBOX:
     case WM_CTLCOLORSTATIC: {
         HDC dc = reinterpret_cast<HDC>(wp);
-        SetTextColor(dc, pal::ComboTx);
-        SetBkColor(dc, pal::Panel);
+        SetTextColor(dc, Gdi(pal::ComboTx));
+        SetBkColor(dc, Gdi(pal::PanelIn));
         return reinterpret_cast<LRESULT>(gdiPanelBrush_);
     }
 
@@ -400,7 +407,7 @@ void MainWindow::D2DInit() {
     gfont_ = CreateFontW(-int(Dp(13)), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                          CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-    gdiPanelBrush_ = CreateSolidBrush(pal::Panel);
+    gdiPanelBrush_ = CreateSolidBrush(Gdi(pal::PanelIn));
 }
 
 void MainWindow::RTEnsure() {
@@ -458,15 +465,15 @@ void MainWindow::HoverGlyphButton(const RECT& r, const wchar_t* glyph, bool hot)
 }
 
 void MainWindow::DrawComboItem(const DRAWITEMSTRUCT* di) const {
-    static HBRUSH bPanel = CreateSolidBrush(pal::Panel);
-    static HBRUSH bAcc   = CreateSolidBrush(pal::Accent);
+    static HBRUSH bPanel = CreateSolidBrush(Gdi(pal::PanelIn));
+    static HBRUSH bAcc   = CreateSolidBrush(Gdi(pal::Accent));
     const bool picked = (di->itemState & ODS_SELECTED) && !(di->itemState & ODS_COMBOBOXEDIT);
     FillRect(di->hDC, &di->rcItem, picked ? bAcc : bPanel);
     if (di->itemID == UINT(-1)) return;
     wchar_t buf[256]{};
     SendMessageW(di->hwndItem, CB_GETLBTEXT, di->itemID, reinterpret_cast<LPARAM>(buf));
     SetBkMode(di->hDC, TRANSPARENT);
-    SetTextColor(di->hDC, picked ? 0xFFFFFF : pal::ComboTx);
+    SetTextColor(di->hDC, picked ? Gdi(0xFFFFFF) : Gdi(pal::ComboTx));
     RECT rc = di->rcItem;
     rc.left += Dp(10);
     ::DrawTextW(di->hDC, buf, -1, &rc, UINT(DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS));
@@ -584,7 +591,7 @@ void MainWindow::BuildChildren() {
                                  reinterpret_cast<HMENU>(static_cast<intptr_t>(id)), inst_, nullptr);
         if (c) {
             SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(gfont_), TRUE);
-            SetWindowTheme(c, L"DarkMode_Explorer", nullptr);
+            SetWindowTheme(c, L"DarkMode_CFD", nullptr);
         }
     };
     const DWORD combo = DWORD(CBS_DROPDOWNLIST) | DWORD(CBS_OWNERDRAWFIXED) | DWORD(CBS_HASSTRINGS);
@@ -701,8 +708,9 @@ void MainWindow::PaintMain() {
         FillRound(r, Dpf(lay::PanelRad), pal::Panel);
         rt_->DrawRoundedRectangle({ RF(r), Dpf(lay::PanelRad), Dpf(lay::PanelRad) },
                                   Brush(pal::Border), 1.f);
-        Txt({ mx + Dp(lay::PanelPad), y + Dp(12), mx + mw - Dp(lay::PanelPad), y + Dp(30) },
-            title, fSection_.Get(), pal::Text);
+        if (title && *title)
+            Txt({ mx + Dp(lay::PanelPad), y + Dp(12), mx + mw - Dp(lay::PanelPad), y + Dp(30) },
+                title, fSection_.Get(), pal::Text);
     };
     auto caption = [&](int x, int y, int w, const wchar_t* s) {
         Txt({ x, y, x + w, y + Dp(16) }, s, fTiny_.Get(), pal::Text3);
@@ -740,7 +748,7 @@ void MainWindow::PaintMain() {
 
     // ---- SCALING ----
     if (tab_ == 0) {
-    panel(y, Dp(lay::ScaleH), L"SCALING");
+    panel(y, Dp(lay::ScaleH), nullptr);          // the tab names it
     {
         const int p = y;
         const int half = (mw - 2 * Dp(lay::PanelPad) - Dp(12)) / 2;
@@ -766,7 +774,7 @@ void MainWindow::PaintMain() {
     // ---- FRAME GENERATION ----
     y = contentY;
     if (tab_ == 1) {
-    panel(y, Dp(lay::FgH), L"FRAME GENERATION");
+    panel(y, Dp(lay::FgH), nullptr);
     {
         const int p = y;
         const int half = (mw - 2 * Dp(lay::PanelPad) - Dp(12)) / 2;
@@ -803,11 +811,11 @@ void MainWindow::PaintMain() {
     // ---- OUTPUT & AUTOMATION ----
     y = contentY;
     if (tab_ == 2) {
-    panel(y, Dp(lay::OverlayH), L"OUTPUT & AUTOMATION");
+    panel(y, Dp(lay::OverlayH), nullptr);
     {
         const int p = y;
         Txt({ mx + Dp(lay::PanelPad), p + Dp(34), geo_.swHud.left - Dp(10), p + Dp(58) },
-            L"Show FPS overlay \x00B7 BASE + GENERATED", fLabel_.Get(), pal::Text2);
+            L"Performance overlay (real / generated fps, latency, GPU)", fLabel_.Get(), pal::Text2);
         DrawSwitch(geo_.swHud, ui_.showHud, hover_ == HIT_SW_HUD);
         caption(mx + Dp(lay::PanelPad), p + Dp(70), mw - Dp(120),
                 L"Output FPS cap / Adaptive target (0 = display refresh)");
