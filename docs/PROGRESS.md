@@ -78,5 +78,7 @@ Record results (pass/fail + HUD numbers + log excerpt) in the session log below.
 - GPU: forward + backward flow per real frame (2× coarse/refine, + 3×3 median per field, median
   network tested against `std::nth_element`), flow measured at cell centres (was top-left: a
   half-cell offset), `warp_blend.hlsl` rewritten to mirror the reference.
+- CI run 46927952090 (commit 377be93): standard + neural build, tests and packaging green;
+  all 14 shaders compile with fxc cs_5_0 with zero warnings.
 - Cost: flow estimation now runs twice per real frame. GPU ms is reported in the HUD
   (`+ x ms flow`) — **not measured yet** on hardware.
