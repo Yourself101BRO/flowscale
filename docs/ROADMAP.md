@@ -59,14 +59,18 @@ Ordered by impact on image quality and latency.
 
 ## Phase 3 — User experience
 
-- Premium UI pass (keep D2D renderer; accessibility, keyboard navigation)
-- Automatic game detection (foreground fullscreen/borderless process watcher) and auto-start
-- Per-game profiles: editor, import/export
-- Configurable global shortcuts (conflict detection already in place)
-- Live overlay: real FPS, generated FPS, latency, GPU time, GPU utilisation (via D3DKMT/PDH
-  "GPU Engine" counters)
-- Recommended settings from adapter/VRAM/refresh rate
-- Installer + uninstaller (WiX or MSIX), code signing, crash reporter
+- [x] Persistent app config (`config.json`): Default profile, shortcuts, automation options
+- [x] Configurable global shortcuts (click-to-rebind; unsafe/duplicate/in-use detection)
+- [x] Real-time monitoring: real / generated / output FPS, latency (submit and capture→scanout),
+      pacing jitter, GPU ms, **GPU utilisation (Windows GPU Engine counters, total + FlowScale)**
+- [x] Recommended settings from hardware ("AUTO")
+- [x] Automatic game detection + auto-start (profiled games / any borderless-fullscreen game)
+- [x] Per-game profiles: auto-match on selection and on auto-start
+- [x] Installer + uninstaller (Inno Setup, per-user, built in CI)
+- [x] UI screenshot mode for visual checks in CI
+- [ ] UI polish pass driven by CI screenshots (layout is a tall single column today)
+- [ ] Profile editor (rename, match rules), import/export
+- [ ] Code signing (needs a certificate — user decision), crash reporter
 
 ## Phase 4 — Testing and optimisation
 

@@ -165,3 +165,16 @@ processing-GPU choice; virtual cursor (experimental).
 Blocked on the user: NVIDIA OFA route ([NVOFA.md](NVOFA.md)); neural FG (needs a trained model
 and approval to build the D3D12/DirectML interop). Needs the user's hardware: everything marked
 PENDING above (GPU cost, real latency, VRR with the click-through window, HDR look, cursor).
+
+### 2026-12-02 — Phase 3
+
+- 3.1 persistent config + configurable shortcuts (CI 46935038030 green, 52/52).
+- 3.2 GPU utilisation monitor, 3.3 AUTO recommended settings: first MSVC run failed
+  (`PDH_MORE_DATA` is in `pdhmsg.h`; the stub had it in `pdh.h`) → fixed in `7bfb893`.
+  **Note:** `7bfb893` also contains Phase 3.4 (automatic game detection + auto-start); its
+  intended separate commit came out empty and the history was not rewritten after pushing.
+- 3.5 installer (Inno Setup 6.7.1, per-user, uninstaller asks before deleting settings).
+- UI screenshot mode (`--ui-screenshot`), run in CI for visual checks.
+- All pure logic (shortcut text, GPU counter aggregation, recommendations, game detection,
+  auto-start policy, PNG encoder) is unit-tested; Windows-side behaviour of 3.2 / 3.4 / 3.5 is
+  PENDING on real hardware.
