@@ -52,6 +52,7 @@ namespace lay {
     constexpr int FgH      = 258;
     constexpr int OverlayH = 206;
     constexpr int Gap      = 10;
+    constexpr int TabsH    = 34;
 }
 
 static bool InR(const RECT& r, int x, int y) {
@@ -83,7 +84,7 @@ bool MainWindow::Create(HINSTANCE hInst, const std::wstring& screenshotPath) {
     config_.Load();
     ui_ = config_.defaults;
 
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     RECT r{ 0, 0, kClientW, kClientH };            // 96-dpi size; re-scaled on WM_CREATE
     AdjustWindowRectEx(&r, style, FALSE, WS_EX_APPWINDOW);
     hwnd_ = CreateWindowExW(WS_EX_APPWINDOW, kClass, L"FlowScale", style,
@@ -124,7 +125,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         // below need a valid parent), then re-scale the window to the real DPI.
         hwnd_ = h;
         dpi_ = GetDpiForWindow(h);
-        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
         RECT r{ 0, 0, Dp(kClientW), Dp(kClientH) };
         AdjustWindowRectEx(&r, style, FALSE, WS_EX_APPWINDOW);
         SetWindowPos(h, nullptr, 0, 0, r.right - r.left, r.bottom - r.top,
@@ -159,8 +160,19 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == kTimerDetect) OnDetectTick();
         else if (wp == kTimerShot) {
             KillTimer(h, kTimerShot);
-            const bool ok = SaveScreenshot(screenshotPath_);
-            LOGI("UI screenshot %ls: %s", screenshotPath_.c_str(), ok ? "saved" : "FAILED");
+            // One image per settings tab: <name>-0.png, <name>-1.png, <name>-2.png.
+            std::wstring base = screenshotPath_;
+            const size_t dot = base.find_last_of(L'.');
+            if (dot != std::wstring::npos) base.resize(dot);
+            bool ok = true;
+            for (int t = 0; t < 3; ++t) {
+                tab_ = t;
+                Layout();
+                const std::wstring file = base + L"-" + std::to_wstring(t) + L".png";
+                const bool one = SaveScreenshot(file);
+                LOGI("UI screenshot %ls: %s", file.c_str(), one ? "saved" : "FAILED");
+                ok = ok && one;
+            }
             PostQuitMessage(ok ? 0 : 2);
         }
         return 0;
@@ -258,6 +270,9 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RefreshUserShaders();
             SyncComboSelections();
             building_ = false;
+        } else if (hit >= HIT_TAB && hit < HIT_TAB + 3) {
+            tab_ = hit - HIT_TAB;
+            Layout();
         } else if (hit == HIT_AUTOSETUP) {
             ApplyRecommendedSettings();
         } else if (hit == HIT_PLUS) {
@@ -370,6 +385,8 @@ void MainWindow::D2DInit() {
                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     fSmall_   = mk(12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING,
                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    fTinyC_   = mk(11.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER,
+                   DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     fTiny_    = mk(11.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING,
                    DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     fValue_   = mk(12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -485,8 +502,15 @@ void MainWindow::Layout() {
                   mw - 2 * Dp(lay::PanelPad) - Dp(58) - Dp(10), Dp(26));
         y += Dp(lay::TargetH + lay::Gap);
     }
+    // Tab strip; the three settings panels share one area below it.
+    {
+        const int tw = mw / 3;
+        for (int i = 0; i < 3; ++i)
+            geo_.tabs[i] = { mx + i * tw, y, i == 2 ? mx + mw : mx + (i + 1) * tw, y + Dp(lay::TabsH) };
+    }
+    const int contentY = y + Dp(lay::TabsH + 8);
     {   // SCALING
-        const int p = y;
+        const int p = contentY;
         geo_.slScale = { mx + Dp(lay::PanelPad), p + Dp(104), mx + mw - Dp(lay::PanelPad), p + Dp(124) };
         geo_.slCas   = { mx + Dp(lay::PanelPad), p + Dp(152), mx + mw - Dp(lay::PanelPad), p + Dp(172) };
         geo_.swHdr   = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(190),
@@ -497,7 +521,7 @@ void MainWindow::Layout() {
         y += Dp(lay::ScaleH + lay::Gap);
     }
     {   // FRAME GENERATION
-        const int p = y;
+        const int p = contentY;
         const int half = (mw - 2 * Dp(lay::PanelPad) - Dp(12)) / 2;
         MoveChild(IDC_FGMODE, mx + Dp(lay::PanelPad), p + Dp(48), half, Dp(26));
         MoveChild(IDC_QUAL, mx + Dp(lay::PanelPad) + half + Dp(12), p + Dp(48), half, Dp(26));
@@ -513,8 +537,8 @@ void MainWindow::Layout() {
                            mx + mw - Dp(lay::PanelPad),      p + Dp(216) + Dp(20) };
         y += Dp(lay::FgH + lay::Gap);
     }
-    {   // OVERLAY
-        const int p = y;
+    {   // OUTPUT & AUTOMATION
+        const int p = contentY;
         geo_.swHud = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(36),
                        mx + mw - Dp(lay::PanelPad),      p + Dp(36) + Dp(20) };
         MoveChild(IDC_FPS_CAP, mx + mw - Dp(lay::PanelPad) - Dp(70), p + Dp(68), Dp(70), Dp(22));
@@ -524,8 +548,16 @@ void MainWindow::Layout() {
                             mx + mw - Dp(lay::PanelPad),      p + Dp(136) + Dp(20) };
         geo_.swAutoFull = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(168),
                             mx + mw - Dp(lay::PanelPad),      p + Dp(168) + Dp(20) };
-        y += Dp(lay::OverlayH + lay::Gap);
     }
+    // Only the active tab's controls exist: hide the others' native children
+    // and clear their hit rectangles.
+    auto showFor = [&](int id, int t) { ShowWindow(GetDlgItem(hwnd_, id), tab_ == t ? SW_SHOWNA : SW_HIDE); };
+    showFor(IDC_ALGO, 0); showFor(IDC_SCALEMODE, 0);
+    showFor(IDC_FGMODE, 1); showFor(IDC_QUAL, 1);
+    showFor(IDC_FPS_CAP, 2);
+    if (tab_ != 0) { geo_.slScale = geo_.slCas = geo_.swHdr = RECT{}; }
+    if (tab_ != 1) { geo_.slRcas = geo_.slArt = geo_.swPred = geo_.swVrr = geo_.swHudLock = geo_.swAutoQ = RECT{}; }
+    if (tab_ != 2) { geo_.swHud = geo_.swVCursor = geo_.swAutoProf = geo_.swAutoFull = RECT{}; }
 
     // sidebar profile rows
     geo_.profileRows.assign(profileNames_.size(), RECT{});
@@ -683,14 +715,31 @@ void MainWindow::PaintMain() {
     {
         const bool hotR = hover_ == HIT_REFRESH;
         FillRound(geo_.refresh, Dpf(6), hotR ? pal::Hover : pal::PanelIn);
-        Txt(geo_.refresh, L"REFRESH", fTiny_.Get(), hotR ? pal::Text : pal::Text2);
+        Txt(geo_.refresh, L"REFRESH", fTinyC_.Get(), hotR ? pal::Text : pal::Text2);
         const bool hotA = hover_ == HIT_AUTOSETUP;
         FillRound(geo_.autoSetup, Dpf(6), hotA ? pal::AccentH : pal::Accent);
-        Txt(geo_.autoSetup, L"AUTO", fTiny_.Get(), pal::Text);
+        Txt(geo_.autoSetup, L"AUTO", fTinyC_.Get(), pal::Text);
     }
     y += Dp(lay::TargetH + lay::Gap);
 
+    // ---- tabs ----
+    {
+        static const wchar_t* names[3] = { L"SCALING", L"FRAME GENERATION", L"OUTPUT & AUTOMATION" };
+        const RECT strip{ geo_.tabs[0].left, geo_.tabs[0].top, geo_.tabs[2].right, geo_.tabs[0].bottom };
+        FillRound(strip, Dpf(8), pal::Panel);
+        for (int i = 0; i < 3; ++i) {
+            RECT r = geo_.tabs[i];
+            InflateRect(&r, -Dp(3), -Dp(3));
+            if (tab_ == i) FillRound(r, Dpf(6), pal::Accent);
+            else if (hover_ == HIT_TAB + i) FillRound(r, Dpf(6), pal::Hover);
+            Txt(r, names[i], fTinyC_.Get(), tab_ == i ? pal::Text : pal::Text2);
+        }
+    }
+    y += Dp(lay::TabsH + 8);
+    const int contentY = y;
+
     // ---- SCALING ----
+    if (tab_ == 0) {
     panel(y, Dp(lay::ScaleH), L"SCALING");
     {
         const int p = y;
@@ -712,9 +761,11 @@ void MainWindow::PaintMain() {
             L"HDR output (FP16 scRGB, needs Windows HDR on)", fLabel_.Get(), pal::Text2);
         DrawSwitch(geo_.swHdr, ui_.hdrPass, hover_ == HIT_SW_HDR);
     }
-    y += Dp(lay::ScaleH + lay::Gap);
+    }
 
     // ---- FRAME GENERATION ----
+    y = contentY;
+    if (tab_ == 1) {
     panel(y, Dp(lay::FgH), L"FRAME GENERATION");
     {
         const int p = y;
@@ -747,10 +798,12 @@ void MainWindow::PaintMain() {
             L"Auto quality (GPU budget)", fLabel_.Get(), pal::Text2);
         DrawSwitch(geo_.swAutoQ, ui_.autoQuality, hover_ == HIT_SW_AUTOQ);
     }
-    y += Dp(lay::FgH + lay::Gap);
+    }
 
-    // ---- OVERLAY ----
-    panel(y, Dp(lay::OverlayH), L"OVERLAY");
+    // ---- OUTPUT & AUTOMATION ----
+    y = contentY;
+    if (tab_ == 2) {
+    panel(y, Dp(lay::OverlayH), L"OUTPUT & AUTOMATION");
     {
         const int p = y;
         Txt({ mx + Dp(lay::PanelPad), p + Dp(34), geo_.swHud.left - Dp(10), p + Dp(58) },
@@ -768,12 +821,14 @@ void MainWindow::PaintMain() {
             L"Auto-start for any borderless / fullscreen game", fLabel_.Get(), pal::Text2);
         DrawSwitch(geo_.swAutoFull, config_.autoStartFullscreen, hover_ == HIT_SW_AUTOFULL);
     }
+    }
 }
 
 // ------------------------------------------------------------ interaction --
 int MainWindow::HitTest(int x, int y) const {
     if (InR(geo_.scaleBtn, x, y)) return HIT_SCALE;
     if (InR(geo_.refresh, x, y))  return HIT_REFRESH;
+    for (int i = 0; i < 3; ++i) if (InR(geo_.tabs[i], x, y)) return HIT_TAB + i;
     if (InR(geo_.autoSetup, x, y)) return HIT_AUTOSETUP;
     if (InR(geo_.plus, x, y))     return HIT_PLUS;
     if (InR(geo_.minus, x, y))    return HIT_MINUS;

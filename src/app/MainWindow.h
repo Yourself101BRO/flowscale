@@ -34,6 +34,7 @@ private:
         RECT swHud{}, swPred{}, swVrr{}, swHudLock{}, swAutoQ{}, swVCursor{}, swHdr{}, swAutoProf{}, swAutoFull{};   // switch rects
         std::vector<RECT> profileRows;                   // [0] = "Default"
         RECT hotkeyRows[size_t(HotkeyAction::Count)]{};  // sidebar shortcut legend (click to rebind)
+        RECT tabs[3]{};                                  // Scaling | Frame generation | Output & automation
     } geo_;
 
     // Virtual (painted) hit ids.
@@ -43,6 +44,7 @@ private:
         HIT_SW_HUD, HIT_SW_PRED, HIT_SW_VRR, HIT_SW_HUDLOCK, HIT_SW_AUTOQ, HIT_SW_VCURSOR, HIT_SW_HDR, HIT_SW_AUTOPROF, HIT_SW_AUTOFULL,
         HIT_PROFILE = 100,                               // + row index
         HIT_HOTKEY = 200,                                // + HotkeyAction
+        HIT_TAB = 300,                                   // + tab index
     };
 
     // ---- D2D ----
@@ -93,7 +95,7 @@ private:
 
     static constexpr wchar_t kClass[] = L"FlowScaleMainWnd";
     // Logical (96 dpi) design size of the client area.
-    static constexpr int kClientW = 760, kClientH = 970, kSidebarW = 224;
+    static constexpr int kClientW = 760, kClientH = 580, kSidebarW = 224;
 
     // ---- window / DPI ----
     HWND     hwnd_ = nullptr;
@@ -114,6 +116,7 @@ private:
     std::vector<TargetWindow> targets_;
     ProfileStore profiles_;
     AppConfig    config_;
+    int          tab_ = 0;                               // active settings tab
     GpuMonitor   gpuMon_;
     int          captureHotkey_ = -1;                    // HotkeyAction being rebound, -1 = none
     bool         hotkeyRegistered_[size_t(HotkeyAction::Count)]{};
@@ -126,6 +129,7 @@ private:
     CPtr<ID2D1Factory1>        d2d_;
     CPtr<IDWriteFactory>       dwrite_;
     CPtr<ID2D1HwndRenderTarget> rt_;
+    CPtr<IDWriteTextFormat> fTinyC_;                     // tiny, centred (small buttons)
     CPtr<IDWriteTextFormat> fTitle_, fSection_, fLabel_, fSmall_, fTiny_,
                             fValue_, fButton_, fCount_;
     std::vector<std::pair<unsigned, CPtr<ID2D1SolidColorBrush>>> brushCache_;

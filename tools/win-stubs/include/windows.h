@@ -492,3 +492,6 @@ inline int ReleaseDC(HWND, HDC) { return 0; }
 inline BOOL RedrawWindow(HWND, const RECT*, HANDLE, UINT) { return FALSE; }
 inline LPWSTR GetCommandLineW() { return nullptr; }
 inline HANDLE LocalFree(HANDLE) { return nullptr; }
+#define WS_CLIPCHILDREN 0x02000000L
+#define SW_SHOWNA 8
+inline BOOL InflateRect(RECT*, int, int) { return FALSE; }

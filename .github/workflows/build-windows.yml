@@ -155,14 +155,15 @@ jobs:
           $out = Join-Path $PWD "ui-main.png"
           $p = Start-Process -FilePath build/Release/FlowScale.exe -ArgumentList @("--ui-screenshot", $out) -PassThru
           if (-not $p.WaitForExit(30000)) { $p.Kill(); Write-Host "::warning::screenshot run timed out" }
-          if (Test-Path $out) { Get-Item $out | Format-List Name, Length } else { Write-Host "::warning::no screenshot produced (exit $($p.ExitCode))" }
+          $shots = Get-ChildItem -Filter "ui-main-*.png" -ErrorAction SilentlyContinue
+          if ($shots) { $shots | Format-List Name, Length } else { Write-Host "::warning::no screenshot produced (exit $($p.ExitCode))" }
 
       - name: Upload UI screenshot
         if: ${{ !inputs.neural }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ui-screenshot
-          path: ui-main.png
+          path: ui-main-*.png
           if-no-files-found: warn
           retention-days: 14
 

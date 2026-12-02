@@ -73,8 +73,13 @@ inline std::vector<uint8_t> EncodeRgba(const uint8_t* rgba, uint32_t w, uint32_t
 }
 
 inline bool WriteFile(const std::string& path, const std::vector<uint8_t>& bytes) {
+#if defined(_MSC_VER)
+    FILE* f = nullptr;
+    if (fopen_s(&f, path.c_str(), "wb") != 0 || !f) return false;
+#else
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
+#endif
     const bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
     std::fclose(f);
     return ok;
