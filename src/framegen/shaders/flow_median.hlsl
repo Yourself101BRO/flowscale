@@ -16,7 +16,7 @@ cbuffer FgParams : register(b0)
     int   searchR;
     int   refineR;
     int   gridStep;
-    float sharpen;
+    float hudLock;
 }
 
 // Median of 9 via a fixed sorting network (Paeth / Devillard, 19 compare-swaps).

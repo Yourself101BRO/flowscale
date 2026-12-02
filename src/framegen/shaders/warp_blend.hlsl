@@ -36,11 +36,40 @@ cbuffer FgParams : register(b0)
     int   searchR;      // unused here
     int   refineR;      // unused here
     int   gridStep;     // flow cell size in source px (cell centres at (i + 0.5) * step)
-    float sharpen;      // reserved
+    float hudLock;      // 0 or 1: static-detail (HUD / text) lock
 }
 
 static const float kInconsistentFloor = 1e-3;   // == fs::flow::kInconsistentFloor
 static const int   kIters = 4;
+// Static-detail lock constants == fs::flow::kHud* (src/core/FlowMath.h).
+static const float kHudDiffMax  = 2.0 / 255.0;
+static const float kHudDetailLo = 0.04;
+static const float kHudDetailHi = 0.10;
+
+float Luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+
+// HUD elements, text and crosshairs do not move with the scene; a flow cell
+// straddling them and moving background would drag them along. Lock pixels
+// whose centre and most of whose 3x3 neighbourhood are identical in both real
+// frames AND that carry strong local detail. Mirrors fs::flow::StaticDetailLock.
+float StaticDetailLock(int2 px)
+{
+    const int2 mx = int2(srcSize) - 1;
+    const float c  = Luma(texCur.Load(int3(px, 0)).rgb);
+    const float cp = Luma(texPrev.Load(int3(px, 0)).rgb);
+    const float centreSame = 1.0 - smoothstep(0.5 * kHudDiffMax, kHudDiffMax, abs(cp - c));
+    float same = 0.0, detail = 0.0;
+    [unroll] for (int j = -1; j <= 1; ++j)
+        [unroll] for (int i = -1; i <= 1; ++i)
+        {
+            const int3 q = int3(clamp(px + int2(i, j), 0, mx), 0);
+            const float a = Luma(texPrev.Load(q).rgb), b = Luma(texCur.Load(q).rgb);
+            same   += abs(a - b) < kHudDiffMax ? 1.0 : 0.0;
+            detail += abs(b - c);
+        }
+    detail *= 1.0 / 8.0;
+    return centreSame * smoothstep(2.5, 4.0, same) * smoothstep(kHudDetailLo, kHudDetailHi, detail);
+}
 
 // Flow at a source-pixel position. Texel i of the field is the cell centred at
 // (i + 0.5) * gridStep, which is exactly where the estimator measured it.
@@ -109,6 +138,12 @@ void main(uint3 dt : SV_DispatchThreadID)
         const float3 cPrev = texPrev.SampleLevel(samLinear, p.pos * inv, 0).rgb;
         const float3 cCur  = texCur.SampleLevel(samLinear, c.pos * inv, 0).rgb;
         outC = (cPrev * wPrev + cCur * wCur) / sum;
+    }
+
+    if (hudLock > 0.5)
+    {
+        const float lock = StaticDetailLock(int2(dt.xy));
+        if (lock > 0.0) outC = lerp(outC, texCur.Load(int3(dt.xy, 0)).rgb, lock);
     }
 
     dst[dt.xy] = float4(saturate(outC), 1.0);

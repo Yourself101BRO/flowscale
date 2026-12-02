@@ -134,7 +134,7 @@ bool FrameGen::AllocFlow() {
 }
 
 bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFmt,
-                    FgQuality q, float artifactSup) {
+                    FgQuality q, float artifactSup, bool hudProtect) {
     Shutdown();
     dev_ = &dev;
     w_ = srcW; h_ = srcH; fmt_ = srcFmt;
@@ -165,12 +165,13 @@ bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFm
 
     hasPrev_ = hasCur_ = false;
     allocStep_ = 0;
-    if (!ApplySettings(q, artifactSup)) { Shutdown(); return false; }
+    if (!ApplySettings(q, artifactSup, hudProtect)) { Shutdown(); return false; }
     LOGI("FrameGen ready (%ux%u, flow grid %ux%u, step %d)", w_, h_, gw_, gh_, gridStep_);
     return true;
 }
 
-bool FrameGen::ApplySettings(FgQuality q, float artifactSup) {
+bool FrameGen::ApplySettings(FgQuality q, float artifactSup, bool hudProtect) {
+    hudProtect_ = hudProtect;
     switch (q) {
     case FgQuality::Performance:
         coarseR_ = 10; refineR_ = 0; useRefine_ = false; gridStep_ = 16; break;
@@ -214,6 +215,7 @@ ID3D11Texture2D* FrameGen::Generate(double t) {
     p.sigmaRt = sigmaRt_;
     p.gridStep = gridStep_;
     p.flowClamp = FlowClampPx();
+    p.hudLock = hudProtect_ ? 1.0f : 0.0f;
     UploadCb(ctx, cb_.Get(), p);
 
     ID3D11ShaderResourceView* srvs[4] = {

@@ -20,7 +20,7 @@ cbuffer FgParams : register(b0)
     int   searchR;
     int   refineR;
     int   gridStep;
-    float sharpen;
+    float hudLock;
 }
 
 float SadBlockHalf(int2 curC, int2 prevC)   // 4x4 block SAD at half res (~8x8 source px)

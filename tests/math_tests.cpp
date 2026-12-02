@@ -402,6 +402,52 @@ static void TestSideClassification() {
     }
 }
 
+// HUD over a panning background: the flow field (correctly) says "everything
+// moves 6 px", which drags the HUD text along. The static-detail lock must
+// keep the HUD pixels exact, leave the moving background alone, and never
+// lock a flat static area (nothing to protect there).
+static void TestHudLock() {
+    const int W = 80, H = 40, D = 6;
+    std::mt19937 rng(13);
+    std::uniform_real_distribution<float> bgv(0.0f, 0.5f);
+    std::vector<float> wide(size_t(W + D) * H);
+    for (auto& v : wide) v = bgv(rng);
+    auto bgAt = [&](int x, int y) { return wide[size_t(y) * (W + D) + x]; };
+    // HUD: a 20x8 block of crisp "text" (checker of 0.95 / 0.55) at (50, 4).
+    auto hud = [&](int x, int y) -> float { return ((x + y) & 1) ? 0.95f : 0.55f; };
+    auto inHud = [&](int x, int y) { return x >= 50 && x < 70 && y >= 4 && y < 12; };
+    // A flat static strip (sky / letterbox) at rows 30..39.
+    auto flat = [&](int y) { return y >= 30; };
+    auto frame = [&](int shift) {
+        std::vector<float> f(size_t(W) * H);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
+            f[size_t(y) * W + x] = inHud(x, y) ? hud(x, y) : flat(y) ? 0.3f : bgAt(x + D - shift, y);
+        return f;
+    };
+    const auto prev = frame(0), cur = frame(D);               // background pans right by D
+    fs::flow::DenseFlow Fb, Ff; Fb.w = Ff.w = W; Fb.h = Ff.h = H;
+    Fb.u.assign(size_t(W) * H, -float(D)); Fb.v.assign(size_t(W) * H, 0.0f);   // flow says: everything moves
+    Ff.u.assign(size_t(W) * H, float(D));  Ff.v.assign(size_t(W) * H, 0.0f);
+    const auto truth = frame(D / 2);
+    const auto off = fs::flow::InterpolateBidirectional(prev, cur, Fb, Ff, W, H, 0.5f, 0.5f, 2.0f, false);
+    const auto on  = fs::flow::InterpolateBidirectional(prev, cur, Fb, Ff, W, H, 0.5f, 0.5f, 2.0f, true);
+    double hudOff = 0, hudOn = 0, bgOff = 0, bgOn = 0; int nh = 0, nb = 0;
+    for (int y = 1; y < H - 1; ++y) for (int x = 8; x < W - 8; ++x) {
+        const size_t i = size_t(y) * W + x;
+        if (inHud(x, y)) { hudOff += std::fabs(off[i] - truth[i]); hudOn += std::fabs(on[i] - truth[i]); ++nh; }
+        else if (!flat(y) && y < 28 && !(x >= 47 && x < 73 && y < 15)) {
+            bgOff += std::fabs(off[i] - truth[i]); bgOn += std::fabs(on[i] - truth[i]); ++nb;
+        }
+    }
+    hudOff /= nh; hudOn /= nh; bgOff /= nb; bgOn /= nb;
+    printf("  HUD lock: HUD MAE %.4f -> %.4f, moving background MAE %.4f -> %.4f\n", hudOff, hudOn, bgOff, bgOn);
+    CHECK(hudOff > 0.1);                 // without the lock, the HUD is dragged along
+    CHECK(hudOn < 0.005);                // with it, HUD pixels are exact
+    CHECK(std::fabs(bgOn - bgOff) < 1e-4);   // moving content untouched
+    // Flat static area: no detail -> no lock.
+    CHECK(fs::flow::StaticDetailLock(prev, cur, W, H, 40, 35) == 0.0f);
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -433,6 +479,7 @@ int main() {
     TestMedian9Network();
     TestOcclusionAwareInterpolation();
     TestSideClassification();
+    TestHudLock();
     TestPacerOffShowsEachFrameOnce();
     TestPacerFixedX2Schedule();
     TestPacerFixedX4Sequence();

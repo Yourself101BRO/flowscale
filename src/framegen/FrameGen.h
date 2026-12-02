@@ -32,7 +32,7 @@ struct FgCb {
     int32_t  searchR;
     int32_t  refineR;
     int32_t  gridStep;
-    float    sharpen;
+    float    hudLock;     // warp: 1 = static-detail (HUD / text) lock on
 };
 static_assert(sizeof(FgCb) == 48, "cbuffer layout drift");
 
@@ -49,7 +49,7 @@ public:
     // Compiles shaders and allocates textures for a source size/format.
     // `srcFmt` is the format of the frames passed to OnNewRealFrame().
     bool Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFmt,
-              FgQuality q, float artifactSup);
+              FgQuality q, float artifactSup, bool hudProtect = true);
     void Shutdown();
     // Forget history (e.g. after a discontinuity); the next two frames re-arm.
     void ResetHistory() { hasPrev_ = hasCur_ = false; }
@@ -67,7 +67,7 @@ public:
 
     // Applies quality/artifact-suppression changes live; re-allocates the flow
     // field when the preset changes its grid step. Returns false on failure.
-    bool ApplySettings(FgQuality q, float artifactSup);
+    bool ApplySettings(FgQuality q, float artifactSup, bool hudProtect = true);
 
     // Increments whenever history is invalidated (init, flow re-allocation);
     // the engine resets its pacer when it changes.
@@ -120,6 +120,7 @@ private:
     uint32_t generation_ = 0;                   // grid step the flow textures were sized for
     bool  useRefine_ = true;
     float sigmaRes_ = 0.9f, sigmaRt_ = 2.5f, clampFrac_ = 0.12f;
+    bool  hudProtect_ = true;
 };
 
 } // namespace fs

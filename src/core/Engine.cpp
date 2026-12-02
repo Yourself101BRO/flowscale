@@ -164,7 +164,7 @@ bool Engine::AllocateForSource(const Settings& s) {
     fgReady_ = false;
     frameGen_.Shutdown();
     if (s.fgMode != FgMode::Off) {
-        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression);
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression, s.hudProtect);
         if (!fgReady_) LOGE("frame generation init failed; running without FG");
     }
     LOGI("source %ux%u fmt %d -> output %ux%u", capW_, capH_, int(capFmt_), outRect_.w, outRect_.h);
@@ -206,8 +206,8 @@ void Engine::ApplyLive(const Settings& s) {
     if (s.fgMode == FgMode::Off) {
         if (fgReady_) { frameGen_.Shutdown(); fgReady_ = false; }
     } else if (!fgReady_) {
-        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression);
-    } else if (!frameGen_.ApplySettings(s.fgQuality, s.artifactSuppression)) {
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression, s.hudProtect);
+    } else if (!frameGen_.ApplySettings(s.fgQuality, s.artifactSuppression, s.hudProtect)) {
         frameGen_.Shutdown(); fgReady_ = false;
     }
     SyncPacerWithFrameGen(s);

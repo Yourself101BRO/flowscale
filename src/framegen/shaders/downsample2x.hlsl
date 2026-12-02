@@ -14,7 +14,7 @@ cbuffer FgParams : register(b0)
     int   searchR;
     int   refineR;
     int   gridStep;
-    float sharpen;
+    float hudLock;
 }
 
 [numthreads(8, 8, 1)]

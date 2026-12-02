@@ -35,6 +35,7 @@ std::string Settings::ToJson() const {
     j["hud"]          = showHud;
     j["hdr"]          = hdrPass;
     j["tearing"]      = allowTearing;
+    j["hudLock"]      = hudProtect;
     j["fpsCap"]       = fpsCap;
     j["userShader"]   = WideToUtf8(userShaderName);
     j["title"]        = WideToUtf8(targetTitle);
@@ -65,6 +66,7 @@ void Settings::FromJson(const std::string& text) {
     if (auto v = get("hud");     v.is_boolean())        showHud    = v.get<bool>();
     if (auto v = get("hdr");     v.is_boolean())        hdrPass    = v.get<bool>();
     if (auto v = get("tearing"); v.is_boolean())        allowTearing = v.get<bool>();
+    if (auto v = get("hudLock"); v.is_boolean())        hudProtect = v.get<bool>();
     if (auto v = get("fpsCap");  v.is_number_integer()) fpsCap     = std::clamp(v.get<int>(), 0, 1000);
     if (auto v = get("userShader"); v.is_string())      userShaderName = Utf8ToWide(v.get<std::string>());
     if (auto v = get("title");   v.is_string())         targetTitle = Utf8ToWide(v.get<std::string>());

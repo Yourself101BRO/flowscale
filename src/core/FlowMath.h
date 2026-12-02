@@ -114,6 +114,44 @@ inline float Median9(float p[9]) {
     return p[4];
 }
 
+// ------------------------------------------------ static-detail (HUD) lock --
+// HUD elements, text and crosshairs do not move with the scene, but a flow
+// cell straddling them and moving background drags them along. A pixel whose
+// 3x3 neighbourhood is identical in both real frames AND carries strong local
+// detail is shown unwarped. Flat areas never lock (nothing to protect) and
+// moving content never matches between frames.
+// Returns the lock strength in [0, 1]. Same constants as warp_blend.hlsl.
+constexpr float kHudDiffMax  = 2.0f / 255.0f;   // mean |prev - cur| over 3x3 for "identical"
+constexpr float kHudDetailLo = 0.04f;           // mean |center - neighbour| where locking starts
+constexpr float kHudDetailHi = 0.10f;           // ... and reaches full strength
+inline float SmoothStep(float e0, float e1, float x) {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+inline float StaticDetailLock(const std::vector<float>& prev, const std::vector<float>& cur,
+                              int w, int h, int x, int y) {
+    // "Identical": the centre pixel matches AND most of the 3x3 matches. Edge
+    // pixels of a HUD element have moving background in part of their
+    // neighbourhood, so requiring all nine would leave a 1-px halo unprotected.
+    const size_t ci = size_t(y) * w + x;
+    const float c = cur[ci];
+    const float centreSame = 1.0f - SmoothStep(0.5f * kHudDiffMax, kHudDiffMax, std::fabs(prev[ci] - c));
+    int same = 0;
+    float detail = 0;
+    for (int j = -1; j <= 1; ++j)
+        for (int i = -1; i <= 1; ++i) {
+            const int xx = std::clamp(x + i, 0, w - 1), yy = std::clamp(y + j, 0, h - 1);
+            const size_t k = size_t(yy) * w + xx;
+            same += std::fabs(prev[k] - cur[k]) < kHudDiffMax ? 1 : 0;
+            detail += std::fabs(cur[k] - c);
+        }
+    detail /= 8.0f;
+    // >= 4 of 9 (a HUD corner pixel: centre + 3 inside) -> full strength. Moving
+    // textured content essentially never has 4 coincidentally equal pixels.
+    const float mostSame = SmoothStep(2.5f, 4.0f, float(same));
+    return centreSame * mostSame * SmoothStep(kHudDetailLo, kHudDetailHi, detail);
+}
+
 // ------------------------------------------ bidirectional, occlusion-aware --
 // Executable specification of warp_blend.hlsl (Phase 2). Flows are given as
 // dense fields here; the GPU samples the same math from a coarse grid.
@@ -191,7 +229,8 @@ inline void OcclusionAwareWeights(const SideSolution& prev, const SideSolution& 
 inline std::vector<float> InterpolateBidirectional(const std::vector<float>& prev, const std::vector<float>& cur,
                                                    const DenseFlow& Fb, const DenseFlow& Ff,
                                                    int w, int h, float t,
-                                                   float sigmaResidual = 0.5f, float sigmaRoundTrip = 2.0f) {
+                                                   float sigmaResidual = 0.5f, float sigmaRoundTrip = 2.0f,
+                                                   bool hudLock = false) {
     std::vector<float> out(size_t(w) * h);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -199,8 +238,10 @@ inline std::vector<float> InterpolateBidirectional(const std::vector<float>& pre
             const SideSolution p = SolveSide(Ff, Fb, float(x), float(y), t);
             float wp = 0, wc = 0;
             OcclusionAwareWeights(p, c, t, sigmaResidual, sigmaRoundTrip, wp, wc);
-            out[size_t(y) * w + x] = wp * BilinearSample(prev, w, h, p.x, p.y)
-                                   + wc * BilinearSample(cur, w, h, c.x, c.y);
+            const float warped = wp * BilinearSample(prev, w, h, p.x, p.y)
+                               + wc * BilinearSample(cur, w, h, c.x, c.y);
+            const float lock = hudLock ? StaticDetailLock(prev, cur, w, h, x, y) : 0.0f;
+            out[size_t(y) * w + x] = warped + lock * (cur[size_t(y) * w + x] - warped);
         }
     return out;
 }

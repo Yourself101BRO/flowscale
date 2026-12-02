@@ -329,6 +329,35 @@ static void TestFrameGen(Device& dev) {
     }
 }
 
+static void TestHudLockGpu(Device& dev) {
+    printf("[hud lock]\n");
+    const int W = 256, H = 160, D = 8;
+    const Img wide = Noise(W + D, H, 31, 0.0f, 0.5f);
+    auto inHud = [](int x, int y) { return x >= 160 && x < 224 && y >= 16 && y < 40; };
+    auto frame = [&](int shift) {
+        Img f(W, H);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x)
+            for (int c = 0; c < 3; ++c)
+                f.at(x, y)[c] = inHud(x, y) ? (((x / 2 + y / 2) & 1) ? 0.95f : 0.55f)   // crisp "text"
+                                            : wide.at(x + D - shift, y)[c];             // panning scene
+        return f;
+    };
+    const Img prev = frame(0), cur = frame(D);
+    Img truth = frame(D / 2);
+    for (auto& v : truth.px) v = Q8(v);
+    auto hudMask = [&](int x, int y) { return inHud(x, y); };
+    double eOff = 0, eOn = 0, m;
+    for (bool lock : { false, true }) {
+        FrameGen fg;
+        fg.Init(dev, W, H, DXGI_FORMAT_B8G8R8A8_UNORM, FgQuality::Balanced, 0.5f, lock);
+        FeedPair(dev, fg, prev, cur);
+        Diff(ReadColor(dev, fg.Generate(0.5)), truth, hudMask, lock ? &eOn : &eOff, &m);
+    }
+    printf("  HUD region MAE at t=0.5: lock off %.4f, lock on %.4f\n", eOff, eOn);
+    CHECK_MSG(eOn <= 1.5 / 255.0, "lock on %.4f", eOn);
+    CHECK_MSG(eOn <= eOff, "on %.4f off %.4f", eOn, eOff);
+}
+
 int main(int argc, char** argv) {
     bool hardware = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--hardware") hardware = true;
@@ -342,6 +371,7 @@ int main(int argc, char** argv) {
     try {
         TestScalers(dev);
         TestFrameGen(dev);
+        TestHudLockGpu(dev);
     } catch (const std::exception& e) {
         printf("EXCEPTION: %s\n", e.what());
         return 3;
