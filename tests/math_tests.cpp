@@ -14,6 +14,7 @@
 #include "../src/core/HotkeyText.h"
 #include "../src/core/GpuEngineStats.h"
 #include "../src/core/Recommend.h"
+#include "../src/core/GameDetect.h"
 
 #include <algorithm>
 #include <cmath>
@@ -736,6 +737,53 @@ static void TestRecommend() {
     CHECK(!r.settings.showHud && r.settings.fpsCap == 120);
 }
 
+// ---------------------------------------------------------- game detection --
+static void TestGameDetect() {
+    using fs::GameKind;
+    fs::WindowFacts w;
+    w.id = 42; w.exe = L"Game.exe"; w.title = L"My Game";
+    w.monL = 0; w.monT = 0; w.monR = 2560; w.monB = 1600;
+    w.winL = 0; w.winT = 0; w.winR = 2560; w.winB = 1600; w.hasCaption = false;
+    CHECK(fs::ClassifyWindow(w) == GameKind::Fullscreen);          // borderless fullscreen
+    w.hasCaption = true;
+    CHECK(fs::ClassifyWindow(w) == GameKind::NotAGame);            // maximized normal window
+    w.hasProfile = true;
+    CHECK(fs::ClassifyWindow(w) == GameKind::Profiled);            // profile wins
+    w.exe = L"CHROME.EXE"; w.hasCaption = false; w.hasProfile = false;
+    CHECK(fs::ClassifyWindow(w) == GameKind::NotAGame);            // deny list, case-insensitive
+    w.exe = L"game.exe"; w.minimized = true;
+    CHECK(fs::ClassifyWindow(w) == GameKind::NotAGame);
+    w.minimized = false; w.ownProcess = true;
+    CHECK(fs::ClassifyWindow(w) == GameKind::NotAGame);
+    w.ownProcess = false; w.winR = 1920; w.winB = 1080;            // windowed, not covering
+    CHECK(fs::ClassifyWindow(w) == GameKind::NotAGame);
+    // Second monitor at negative coordinates.
+    w.monL = -1920; w.monR = 0; w.monT = 0; w.monB = 1080; w.winL = -1920; w.winR = 0; w.winT = 0; w.winB = 1080;
+    CHECK(fs::ClassifyWindow(w) == GameKind::Fullscreen);
+
+    fs::AutoStarter a;
+    a.Configure({ /*profiled*/ false, /*fullscreen*/ true, /*delay*/ 3.0 });
+    CHECK(!a.Update(0.0, 42, GameKind::Fullscreen, false));        // just came to front
+    CHECK(!a.Update(2.0, 42, GameKind::Fullscreen, false));
+    CHECK(a.Update(3.0, 42, GameKind::Fullscreen, false));         // grace period over
+    a.OnStarted(42);
+    CHECK(!a.Update(3.5, 42, GameKind::Fullscreen, true));         // running: nothing
+    a.OnUserStopped();                                              // user stopped while in front
+    CHECK(!a.Update(10.0, 42, GameKind::Fullscreen, false));       // suppressed
+    CHECK(!a.Update(10.5, 7, GameKind::NotAGame, false));          // switched away
+    CHECK(!a.Update(11.0, 42, GameKind::Fullscreen, false));       // back: timer restarts
+    CHECK(a.Update(14.0, 42, GameKind::Fullscreen, false));        // ... and fires again
+    // Focus flicker shorter than the delay never starts.
+    fs::AutoStarter b; b.Configure({ false, true, 3.0 });
+    bool fired = false;
+    for (int i = 0; i < 20; ++i) fired |= b.Update(i * 1.0, (i % 2) ? 5 : 6, GameKind::Fullscreen, false);
+    CHECK(!fired);
+    // Profiled-only mode ignores unprofiled fullscreen windows.
+    fs::AutoStarter c; c.Configure({ true, false, 0.0 });
+    CHECK(!c.Update(0.0, 9, GameKind::Fullscreen, false));
+    CHECK(c.Update(0.0, 10, GameKind::Profiled, false));
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -770,6 +818,7 @@ int main() {
     TestHotkeyText();
     TestGpuEngineStats();
     TestRecommend();
+    TestGameDetect();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();

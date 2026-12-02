@@ -1,6 +1,7 @@
 #include "gfx/GpuMonitor.h"
 #include "util/Log.h"
 #include <pdh.h>
+#include <pdhmsg.h>   // PDH_MORE_DATA
 #include <vector>
 
 #pragma comment(lib, "pdh.lib")

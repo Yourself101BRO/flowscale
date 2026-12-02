@@ -72,6 +72,7 @@ public:
 
     static std::vector<TargetWindow> EnumerateTargets();
     static std::vector<MonitorInfo>  EnumerateMonitors();
+    static std::wstring              ExeOfWindow(HWND hwnd);   // process image name, e.g. "game.exe"
 
     Stats stats;
 

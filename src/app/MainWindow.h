@@ -8,6 +8,7 @@
 #pragma once
 #include "core/Engine.h"
 #include "core/AppConfig.h"
+#include "core/GameDetect.h"
 #include "core/Profile.h"
 #include "gfx/GpuMonitor.h"
 #include <d2d1_1.h>
@@ -30,7 +31,7 @@ private:
     struct Geo {
         RECT scaleBtn{}, refresh{}, autoSetup{}, plus{}, minus{}, shaders{};
         RECT slScale{}, slCas{}, slRcas{}, slArt{};      // slider track rects
-        RECT swHud{}, swPred{}, swVrr{}, swHudLock{}, swAutoQ{}, swVCursor{}, swHdr{};   // switch rects
+        RECT swHud{}, swPred{}, swVrr{}, swHudLock{}, swAutoQ{}, swVCursor{}, swHdr{}, swAutoProf{}, swAutoFull{};   // switch rects
         std::vector<RECT> profileRows;                   // [0] = "Default"
         RECT hotkeyRows[size_t(HotkeyAction::Count)]{};  // sidebar shortcut legend (click to rebind)
     } geo_;
@@ -39,7 +40,7 @@ private:
     enum {
         HIT_NONE = 0, HIT_SCALE, HIT_REFRESH, HIT_AUTOSETUP, HIT_PLUS, HIT_MINUS, HIT_SHADERS,
         HIT_SL_SCALE, HIT_SL_CAS, HIT_SL_RCAS, HIT_SL_ART,
-        HIT_SW_HUD, HIT_SW_PRED, HIT_SW_VRR, HIT_SW_HUDLOCK, HIT_SW_AUTOQ, HIT_SW_VCURSOR, HIT_SW_HDR,
+        HIT_SW_HUD, HIT_SW_PRED, HIT_SW_VRR, HIT_SW_HUDLOCK, HIT_SW_AUTOQ, HIT_SW_VCURSOR, HIT_SW_HDR, HIT_SW_AUTOPROF, HIT_SW_AUTOFULL,
         HIT_PROFILE = 100,                               // + row index
         HIT_HOTKEY = 200,                                // + HotkeyAction
     };
@@ -92,7 +93,7 @@ private:
 
     static constexpr wchar_t kClass[] = L"FlowScaleMainWnd";
     // Logical (96 dpi) design size of the client area.
-    static constexpr int kClientW = 760, kClientH = 906, kSidebarW = 224;
+    static constexpr int kClientW = 760, kClientH = 970, kSidebarW = 224;
 
     // ---- window / DPI ----
     HWND     hwnd_ = nullptr;
@@ -137,7 +138,10 @@ private:
     bool     running_ = false;
     bool     building_ = false;                          // suppress live-apply while syncing
     std::wstring statusText_ = L"Stopped";
-    static constexpr UINT_PTR kTimerStatus = 4, kTimerCount = 5;
+    static constexpr UINT_PTR kTimerStatus = 4, kTimerCount = 5, kTimerDetect = 6;
+    AutoStarter autoStarter_;
+    void    OnDetectTick();                              // automatic game detection (2 Hz)
+    void    ConfigureAutoStart();
 };
 
 } // namespace fs

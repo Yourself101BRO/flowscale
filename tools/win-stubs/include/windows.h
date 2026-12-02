@@ -479,3 +479,5 @@ inline HWND GetAncestor(HWND, UINT) { return nullptr; }
 #define VK_RWIN    0x5C
 typedef short SHORT;
 inline SHORT GetKeyState(int) { return 0; }
+inline BOOL GetWindowRect(HWND, RECT*) { return FALSE; }
+inline BOOL IsIconic(HWND) { return FALSE; }

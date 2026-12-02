@@ -22,7 +22,7 @@ Engine& Engine::I() {
 }
 
 // ---------------------------------------------------------------- targets ----
-static std::wstring ExeOfWindow(HWND hwnd) {
+std::wstring Engine::ExeOfWindow(HWND hwnd) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (!pid) return {};

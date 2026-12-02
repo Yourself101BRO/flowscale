@@ -49,7 +49,7 @@ namespace lay {
     constexpr int TargetH  = 150;
     constexpr int ScaleH   = 228;
     constexpr int FgH      = 258;
-    constexpr int OverlayH = 142;
+    constexpr int OverlayH = 206;
     constexpr int Gap      = 10;
 }
 
@@ -135,6 +135,8 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         // Global hotkeys (work while any app has focus):
         RegisterHotkeys();
         SetTimer(h, kTimerStatus, 1000, nullptr);
+        SetTimer(h, kTimerDetect, 500, nullptr);
+        ConfigureAutoStart();
         UpdateStatus();
         return 0;
     }
@@ -151,6 +153,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == kTimerCount) CountTick();
         else if (wp == kTimerStatus) UpdateStatus();
+        else if (wp == kTimerDetect) OnDetectTick();
         return 0;
 
     case WM_KEYDOWN:
@@ -161,7 +164,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_HOTKEY: {
         if (wp == 1) {                                     // start / stop (with countdown)
             if (countdown_) CancelCountdown(L"Start cancelled");
-            else if (running_) StopEngine();
+            else if (running_) { StopEngine(); autoStarter_.OnUserStopped(); }
             else BeginCountdown();
         } else if (wp == 2) {                              // cycle frame-gen mode
             ui_.SetFgChoice((ui_.FgChoice() + 1) % Settings::FgChoiceCount());
@@ -237,7 +240,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetSliderFromX(hit, x);
         } else if (hit == HIT_SCALE) {
             if (countdown_) CancelCountdown(L"Start cancelled");
-            else if (running_) StopEngine();
+            else if (running_) { StopEngine(); autoStarter_.OnUserStopped(); }
             else BeginCountdown();
         } else if (hit == HIT_REFRESH) {
             RefreshTargetList();
@@ -269,6 +272,10 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (hit == HIT_SW_AUTOQ) {
             ui_.autoQuality = !ui_.autoQuality;
             ApplySettingsLive();
+        } else if (hit == HIT_SW_AUTOPROF || hit == HIT_SW_AUTOFULL) {
+            (hit == HIT_SW_AUTOPROF ? config_.autoStartProfiled : config_.autoStartFullscreen) ^= true;
+            ConfigureAutoStart();
+            config_.Save();
         } else if (hit == HIT_SW_HDR) {
             ui_.hdrPass = !ui_.hdrPass;
             if (running_) { StopEngine(); StartEngine(); }   // formats change: restart
@@ -317,6 +324,7 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_DESTROY:
         KillTimer(h, kTimerStatus);
         KillTimer(h, kTimerCount);
+        KillTimer(h, kTimerDetect);
         for (int id = 1; id <= int(HotkeyAction::Count); ++id) UnregisterHotKey(h, id);
         Engine::I().Stop();
         SaveDefaultsIfSelected();
@@ -503,6 +511,10 @@ void MainWindow::Layout() {
         MoveChild(IDC_FPS_CAP, mx + mw - Dp(lay::PanelPad) - Dp(70), p + Dp(68), Dp(70), Dp(22));
         geo_.swVCursor = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(104),
                            mx + mw - Dp(lay::PanelPad),      p + Dp(104) + Dp(20) };
+        geo_.swAutoProf = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(136),
+                            mx + mw - Dp(lay::PanelPad),      p + Dp(136) + Dp(20) };
+        geo_.swAutoFull = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(168),
+                            mx + mw - Dp(lay::PanelPad),      p + Dp(168) + Dp(20) };
         y += Dp(lay::OverlayH + lay::Gap);
     }
 
@@ -740,6 +752,12 @@ void MainWindow::PaintMain() {
         Txt({ mx + Dp(lay::PanelPad), p + Dp(102), geo_.swVCursor.left - Dp(10), p + Dp(124) },
             L"Virtual cursor for windowed games (experimental)", fLabel_.Get(), pal::Text2);
         DrawSwitch(geo_.swVCursor, ui_.virtualCursor, hover_ == HIT_SW_VCURSOR);
+        Txt({ mx + Dp(lay::PanelPad), p + Dp(134), geo_.swAutoProf.left - Dp(10), p + Dp(156) },
+            L"Auto-start for games with a saved profile", fLabel_.Get(), pal::Text2);
+        DrawSwitch(geo_.swAutoProf, config_.autoStartProfiled, hover_ == HIT_SW_AUTOPROF);
+        Txt({ mx + Dp(lay::PanelPad), p + Dp(166), geo_.swAutoFull.left - Dp(10), p + Dp(188) },
+            L"Auto-start for any borderless / fullscreen game", fLabel_.Get(), pal::Text2);
+        DrawSwitch(geo_.swAutoFull, config_.autoStartFullscreen, hover_ == HIT_SW_AUTOFULL);
     }
 }
 
@@ -764,6 +782,8 @@ int MainWindow::HitTest(int x, int y) const {
     if (InR(geo_.swAutoQ, x, y))  return HIT_SW_AUTOQ;
     if (InR(geo_.swVCursor, x, y)) return HIT_SW_VCURSOR;
     if (InR(geo_.swHdr, x, y))     return HIT_SW_HDR;
+    if (InR(geo_.swAutoProf, x, y)) return HIT_SW_AUTOPROF;
+    if (InR(geo_.swAutoFull, x, y)) return HIT_SW_AUTOFULL;
     RECT crc{};
     GetClientRect(hwnd_, &crc);                          // same cutoff as PaintSidebar
     for (size_t i = 0; i < geo_.profileRows.size(); ++i) {
@@ -994,6 +1014,61 @@ void MainWindow::ApplyRecommendedSettings() {
     if (running_ && ui_.hdrPass != hdrBefore) { StopEngine(); StartEngine(); statusText_ = msg; }
     else ApplySettingsLive();
     InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void MainWindow::ConfigureAutoStart() {
+    autoStarter_.Configure({ config_.autoStartProfiled, config_.autoStartFullscreen, double(config_.autoStartDelaySec) });
+}
+
+void MainWindow::OnDetectTick() {
+    if (!config_.autoStartProfiled && !config_.autoStartFullscreen) return;
+    HWND fg = GetForegroundWindow();
+    WindowFacts w;
+    GameKind kind = GameKind::NotAGame;
+    if (fg && fg != hwnd_) {
+        w.id = reinterpret_cast<uintptr_t>(fg);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(fg, &pid);
+        w.ownProcess = pid == GetCurrentProcessId();
+        w.exe = Engine::ExeOfWindow(fg);
+        wchar_t title[256]{};
+        GetWindowTextW(fg, title, 256);
+        w.title = title;
+        RECT wr{};
+        GetWindowRect(fg, &wr);
+        w.winL = wr.left; w.winT = wr.top; w.winR = wr.right; w.winB = wr.bottom;
+        MONITORINFO mi{ sizeof(mi) };
+        if (GetMonitorInfoW(MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST), &mi)) {
+            w.monL = mi.rcMonitor.left; w.monT = mi.rcMonitor.top; w.monR = mi.rcMonitor.right; w.monB = mi.rcMonitor.bottom;
+        }
+        const LONG style = GetWindowLongW(fg, GWL_STYLE), ex = GetWindowLongW(fg, GWL_EXSTYLE);
+        w.hasCaption = (style & WS_CAPTION) == WS_CAPTION;
+        w.visible = IsWindowVisible(fg) != FALSE;
+        w.minimized = IsIconic(fg) != FALSE;
+        w.toolWindow = (ex & WS_EX_TOOLWINDOW) != 0;
+        BOOL cloaked = FALSE;
+        w.cloaked = SUCCEEDED(DwmGetWindowAttribute(fg, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked;
+        w.hasProfile = profiles_.Match(w.exe, w.title).has_value();
+        kind = ClassifyWindow(w);
+    }
+    LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f);
+    const double now = double(c.QuadPart) / double(f.QuadPart);
+    if (!autoStarter_.Update(now, w.id, kind, running_ || countdown_ > 0)) return;
+
+    // Start on that window, with its profile when one matches.
+    RefreshTargetList();
+    for (size_t i = 0; i < targets_.size(); ++i)
+        if (targets_[i].hwnd == fg) { ComboBox_SetCurSel(GetDlgItem(hwnd_, IDC_TARGET), int(i)); break; }
+    if (ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_TARGET)) < 0 || targets_.empty() ||
+        targets_[size_t(ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_TARGET)))].hwnd != fg) return;
+    AutoMatchProfile();
+    LOGI("auto-start: %ls (%ls, %ls)", w.title.c_str(), w.exe.c_str(), kind == GameKind::Profiled ? L"profile" : L"fullscreen");
+    StartEngine();
+    if (running_) {
+        autoStarter_.OnStarted(w.id);
+        statusText_ = L"Auto-started for " + w.title + L" \x00B7 " + HotkeyToText(config_.hotkeys[0]) + L" stops";
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
 }
 
 void MainWindow::AutoMatchProfile() {

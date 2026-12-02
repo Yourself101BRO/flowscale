@@ -5,7 +5,6 @@ typedef HANDLE PDH_HQUERY;
 typedef HANDLE PDH_HCOUNTER;
 typedef LONG   PDH_STATUS;
 #define PDH_FMT_DOUBLE ((DWORD)0x00000200)
-#define PDH_MORE_DATA  ((PDH_STATUS)0x800007D2L)
 typedef struct _PDH_FMT_COUNTERVALUE {
     DWORD CStatus;
     union { LONG longValue; double doubleValue; long long largeValue; const char* AnsiStringValue; const wchar_t* WideStringValue; };
