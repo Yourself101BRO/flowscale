@@ -12,6 +12,11 @@ Scaling, plus things LS does not give you.
 
 ---
 
+![FlowScale — frame generation settings](docs/images/ui-framegen.png)
+
+<sub>Rendered by `FlowScale.exe --ui-screenshot` on the CI Windows runner (WARP, 96 DPI).
+More: [scaling](docs/images/ui-scaling.png) · [output & automation](docs/images/ui-output.png)</sub>
+
 ## Feature highlights
 
 | Feature | FlowScale | Notes |
