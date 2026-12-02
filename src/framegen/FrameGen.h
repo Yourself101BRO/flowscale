@@ -50,8 +50,10 @@ class FrameGen {
 public:
     // Compiles shaders and allocates textures for a source size/format.
     // `srcFmt` is the format of the frames passed to OnNewRealFrame().
+    // hdr: frames are FP16 scRGB; the generated output is FP16 and motion is
+    // estimated on a perceptual (highlight-compressed) luma.
     bool Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFmt,
-              FgQuality q, float artifactSup, bool hudProtect = true);
+              FgQuality q, float artifactSup, bool hudProtect = true, bool hdr = false);
     void Shutdown();
     // Forget history (e.g. after a discontinuity); the next two frames re-arm.
     void ResetHistory() { hasPrev_ = hasCur_ = false; }
@@ -91,7 +93,7 @@ public:
     uint32_t    Width()  const { return w_; }
     uint32_t    Height() const { return h_; }
     DXGI_FORMAT Format() const { return fmt_; }
-    static constexpr DXGI_FORMAT kOutFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+    DXGI_FORMAT OutFormat() const { return outFmt_; }
 
 private:
     struct YChain {  // rgba + luma pyramid (full / 1/2 / 1/4)
@@ -109,6 +111,8 @@ private:
     Device* dev_ = nullptr;
     uint32_t w_ = 0, h_ = 0, gw_ = 0, gh_ = 0;
     DXGI_FORMAT fmt_ = DXGI_FORMAT_B8G8R8A8_UNORM;
+    DXGI_FORMAT outFmt_ = DXGI_FORMAT_R8G8B8A8_UNORM;   // RGBA8 (typed-UAV safe) or RGBA16F (HDR)
+    bool        hdr_ = false;
 
     YChain a_, b_;                          // a = previous real frame, b = latest
     bool hasPrev_ = false, hasCur_ = false;

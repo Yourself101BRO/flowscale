@@ -103,6 +103,7 @@ private:
     DXGI_FORMAT capFmt_ = DXGI_FORMAT_B8G8R8A8_UNORM;
     OutRect     outRect_{};
     bool        fgReady_ = false;     // frameGen_ allocated for the current source
+    bool        hdr_ = false;         // FP16 scRGB pipeline (HDR output monitor + setting)
     uint32_t    fgGeneration_ = 0;    // last FrameGen::Generation() the pacer was synced to
 
     HANDLE      timer_ = nullptr;     // high-resolution waitable timer (present thread)

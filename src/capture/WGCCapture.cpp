@@ -85,6 +85,10 @@ static double FrameTime(const Direct3D11CaptureFrame& f) {
     return now;
 }
 
+DirectXPixelFormat WGCCapture::PoolFormat() const {
+    return hdr_ ? DirectXPixelFormat::R16G16B16A16Float : DirectXPixelFormat::B8G8R8A8UIntNormalized;
+}
+
 bool WGCCapture::Start(Device& dev, HWND hwnd) {
     try {
         dev_ = &dev;
@@ -112,7 +116,7 @@ bool WGCCapture::Start(Device& dev, HWND hwnd) {
         // Free-threaded pool: FrameArrived fires on a threadpool thread.
         // 2 buffers: one being composed by DWM, one held for the present thread.
         pool_ = Direct3D11CaptureFramePool::CreateFreeThreaded(MakeDirect3DDevice(dev.Dev()),
-                                                               DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                                                               PoolFormat(),
                                                                2, poolSize_);
         arrived_ = pool_.FrameArrived(winrt::auto_revoke, [this](auto&& sender, auto&&) {
             OnFrameArrived(sender);
@@ -159,7 +163,7 @@ void WGCCapture::OnFrameArrived(Direct3D11CaptureFramePool const& sender) {
             if (cs.Width > 0 && cs.Height > 0) {
                 poolSize_ = cs;
                 sender.Recreate(MakeDirect3DDevice(dev_->Dev()),
-                                DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, cs);
+                                PoolFormat(), 2, cs);
                 width_.store(uint32_t(cs.Width), std::memory_order_release);
                 height_.store(uint32_t(cs.Height), std::memory_order_release);
                 LOGI("WGC frame pool recreated at %dx%d", cs.Width, cs.Height);

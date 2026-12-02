@@ -43,6 +43,7 @@ bool WgcAvailable();
 // Picks the best backend for hwnd: WGC per-window capture for windows; for
 // desktop targets Desktop Duplication, falling back to WGC monitor capture when
 // the monitor is driven by a different GPU than FlowScale's (hybrid laptops).
-std::unique_ptr<ICapture> CreateCapture(Device& dev, HWND hwnd);
+// hdr: capture FP16 scRGB (R16G16B16A16_FLOAT) instead of BGRA8.
+std::unique_ptr<ICapture> CreateCapture(Device& dev, HWND hwnd, bool hdr = false);
 
 } // namespace fs

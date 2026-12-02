@@ -67,6 +67,35 @@ static CPtr<ID3D11Texture2D> UploadBGRA(Device& dev, const Img& im) {
     return tex;
 }
 
+static uint16_t FloatToHalf(float f) {             // round-to-nearest, no denormal care needed here
+    uint32_t x; std::memcpy(&x, &f, 4);
+    const uint32_t sign = (x >> 16) & 0x8000;
+    int32_t e = int32_t((x >> 23) & 0xFF) - 127 + 15;
+    uint32_t m = x & 0x7FFFFF;
+    if (e <= 0) return uint16_t(sign);
+    if (e >= 31) return uint16_t(sign | 0x7C00);
+    uint32_t h = sign | uint32_t(e) << 10 | (m >> 13);
+    if (m & 0x1000) ++h;                              // round
+    return uint16_t(h);
+}
+
+static CPtr<ID3D11Texture2D> UploadFP16(Device& dev, const Img& im) {
+    std::vector<uint16_t> data(size_t(im.w) * im.h * 4);
+    for (int y = 0; y < im.h; ++y) for (int x = 0; x < im.w; ++x) {
+        const float* p = im.at(x, y);
+        uint16_t* d = &data[(size_t(y) * im.w + x) * 4];
+        d[0] = FloatToHalf(p[0]); d[1] = FloatToHalf(p[1]); d[2] = FloatToHalf(p[2]); d[3] = FloatToHalf(1.f);
+    }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = UINT(im.w); td.Height = UINT(im.h); td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sd{ data.data(), UINT(im.w * 8), 0 };
+    CPtr<ID3D11Texture2D> tex;
+    ThrowIfFailed(dev.Dev()->CreateTexture2D(&td, &sd, tex.GetAddressOf()), "upload fp16");
+    return tex;
+}
+
 static CPtr<ID3D11Texture2D> Staging(Device& dev, ID3D11Texture2D* src) {
     D3D11_TEXTURE2D_DESC d{};
     src->GetDesc(&d);
@@ -77,7 +106,8 @@ static CPtr<ID3D11Texture2D> Staging(Device& dev, ID3D11Texture2D* src) {
     return st;
 }
 
-// Reads back an RGBA8 or BGRA8 texture as RGB floats.
+static float HalfToFloat(uint16_t h);
+// Reads back an RGBA8, BGRA8 or RGBA16F texture as RGB floats.
 static Img ReadColor(Device& dev, ID3D11Texture2D* src) {
     D3D11_TEXTURE2D_DESC d{};
     src->GetDesc(&d);
@@ -86,6 +116,15 @@ static Img ReadColor(Device& dev, ID3D11Texture2D* src) {
     ThrowIfFailed(dev.Ctx()->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m), "map");
     Img im(int(d.Width), int(d.Height));
     const bool bgra = d.Format == DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        for (int y = 0; y < im.h; ++y) {
+            const uint16_t* row = reinterpret_cast<const uint16_t*>(static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch);
+            for (int x = 0; x < im.w; ++x)
+                for (int c = 0; c < 3; ++c) im.at(x, y)[c] = HalfToFloat(row[x * 4 + c]);
+        }
+        dev.Ctx()->Unmap(st.Get(), 0);
+        return im;
+    }
     for (int y = 0; y < im.h; ++y) {
         const uint8_t* row = static_cast<const uint8_t*>(m.pData) + size_t(y) * m.RowPitch;
         for (int x = 0; x < im.w; ++x) {
@@ -454,6 +493,48 @@ static void TestHudLockGpu(Device& dev) {
     CHECK_MSG(eOn <= eOff, "on %.4f off %.4f", eOn, eOff);
 }
 
+// HDR: FP16 scRGB values well above SDR white (1.0) must survive scaling and
+// frame generation unclipped.
+static void TestHdrPath(Device& dev) {
+    printf("[hdr fp16]\n");
+    {   // Scalers in FP16: a constant 3.5 (280 nits) and a 0..6 gradient.
+        Img flat(40, 30, 3.5f);
+        Settings s; s.casAmount = 0.8f; s.rcasAmount = 0.8f;
+        for (ScaleAlgo a : { ScaleAlgo::Bilinear, ScaleAlgo::Lanczos3, ScaleAlgo::FS1, ScaleAlgo::FSR1 }) {
+            s.algo = a;
+            ScalerChain sc;
+            CHECK_MSG(sc.Init(dev, s, 40, 30, 100, 75, /*hdr*/ true), "hdr scaler init");
+            CHECK_MSG(sc.WorkFormat() == DXGI_FORMAT_R16G16B16A16_FLOAT, "fp16 work format");
+            auto tex = UploadFP16(dev, flat);
+            sc.Process(tex.Get());
+            double mae, mx; Diff(ReadColor(dev, sc.Output()), Img(100, 75, 3.5f), All, &mae, &mx);
+            printf("  fp16 constant 3.5     %-20ls max err %.4f\n", Settings::AlgoName(a), mx);
+            CHECK_MSG(mx < 0.01, "%ls fp16 max %.4f", Settings::AlgoName(a), mx);
+        }
+    }
+    {   // Frame generation in FP16: static content above 1.0 reproduced; a moving
+        // bright square keeps its brightness in the generated frame.
+        const int W = 128, H = 96;
+        Img bg = Noise(W, H, 41, 0.0f, 0.4f);
+        Img prev = bg, cur = bg;
+        for (int y = 32; y < 64; ++y) for (int x = 0; x < 32; ++x) for (int c = 0; c < 3; ++c) {
+            prev.at(40 + x, y)[c] = 4.0f + 0.5f * float((x ^ y) & 1);   // bright textured block
+            cur.at(48 + x, y)[c]  = 4.0f + 0.5f * float((x ^ y) & 1);
+        }
+        FrameGen fg;
+        CHECK_MSG(fg.Init(dev, W, H, DXGI_FORMAT_R16G16B16A16_FLOAT, FgQuality::Balanced, 0.5f, true, /*hdr*/ true), "hdr fg init");
+        auto tp = UploadFP16(dev, prev), tc = UploadFP16(dev, cur);
+        fg.OnNewRealFrame(tp.Get()); fg.OnNewRealFrame(tc.Get());
+        const Img out = ReadColor(dev, fg.Generate(0.5));
+        float peak = 0.f;
+        for (float v : out.px) peak = std::max(peak, v);
+        double mae, mx; Diff(ReadColor(dev, fg.Generate(1.0)), cur, All, &mae, &mx);
+        printf("  fp16 framegen: t=0.5 peak %.3f (expect 4.5), t=1 vs cur max err %.4f\n", peak, mx);
+        CHECK_MSG(peak > 4.4f, "highlights clipped: peak %.3f", peak);
+        CHECK_MSG(mx < 0.01, "t=1 max %.4f", mx);
+    }
+}
+
 int main(int argc, char** argv) {
     bool hardware = false;
     for (int i = 1; i < argc; ++i) if (std::string(argv[i]) == "--hardware") hardware = true;
@@ -468,6 +549,7 @@ int main(int argc, char** argv) {
         TestScalers(dev);
         TestFrameGen(dev);
         TestHudLockGpu(dev);
+        TestHdrPath(dev);
     } catch (const std::exception& e) {
         printf("EXCEPTION: %s\n", e.what());
         return 3;

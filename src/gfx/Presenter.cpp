@@ -1,7 +1,7 @@
 #include "gfx/Presenter.h"
 #include "util/Log.h"
 #include "util/Timer.h"
-#include <dxgi1_5.h>
+#include <dxgi1_6.h>
 #include <dwmapi.h>
 
 #pragma comment(lib, "dwmapi.lib")
@@ -37,8 +37,34 @@ static double QueryRefreshHz(HMONITOR monitor) {
     return 60.0;
 }
 
-bool Presenter::Init(Device& dev, HMONITOR monitor) {
+bool Presenter::MonitorIsHdr(IDXGIFactory2* factory, HMONITOR monitor) {
+    if (!factory) return false;
+    CPtr<IDXGIFactory1> f1;
+    if (FAILED(factory->QueryInterface(IID_PPV_ARGS(f1.GetAddressOf())))) return false;
+    // The monitor may hang off another adapter (hybrid laptops): search all.
+    for (UINT a = 0; ; ++a) {
+        CPtr<IDXGIAdapter1> adapter;
+        if (f1->EnumAdapters1(a, adapter.GetAddressOf()) == DXGI_ERROR_NOT_FOUND) break;
+        for (UINT o = 0; ; ++o) {
+            CPtr<IDXGIOutput> out;
+            if (adapter->EnumOutputs(o, out.GetAddressOf()) == DXGI_ERROR_NOT_FOUND) break;
+            DXGI_OUTPUT_DESC d{};
+            if (FAILED(out->GetDesc(&d)) || d.Monitor != monitor) continue;
+            CPtr<IDXGIOutput6> out6;
+            DXGI_OUTPUT_DESC1 d1{};
+            if (SUCCEEDED(out.As(&out6)) && SUCCEEDED(out6->GetDesc1(&d1)))
+                return d1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+            return false;
+        }
+    }
+    return false;
+}
+
+bool Presenter::Init(Device& dev, HMONITOR monitor, bool wantHdr) {
     dev_ = &dev;
+    hdr_ = false;
+    fmt_ = DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (wantHdr && MonitorIsHdr(dev.Factory(), monitor)) fmt_ = DXGI_FORMAT_R16G16B16A16_FLOAT;
     tearingCap_ = dev.TearingSupported();
 
     static bool classRegistered = false;
@@ -79,15 +105,15 @@ bool Presenter::Init(Device& dev, HMONITOR monitor) {
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    LOGI("Presenter %ux%u @ %.0f Hz on monitor %p (tearing=%d)",
-         width_, height_, refreshHz_, (void*)monitor, int(tearingCap_));
+    LOGI("Presenter %ux%u @ %.0f Hz on monitor %p (tearing=%d, HDR scRGB=%d)",
+         width_, height_, refreshHz_, (void*)monitor, int(tearingCap_), int(hdr_));
     return true;
 }
 
 bool Presenter::CreateSwapchain() {
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Width = width_; d.Height = height_;
-    d.Format = kFormat;
+    d.Format = fmt_;
     d.SampleDesc.Count = 1;
     d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     d.BufferCount = 2;                                  // minimum latency
@@ -99,6 +125,24 @@ bool Presenter::CreateSwapchain() {
                                                          swap_.ReleaseAndGetAddressOf());
     if (FAILED(hr)) { LOGE("CreateSwapChainForHwnd failed 0x%08lX", (unsigned long)hr); return false; }
     dev_->Factory()->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
+
+    if (fmt_ == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        // FP16 + linear scRGB (BT.709 primaries, 1.0 = 80 nits): DWM maps it to
+        // the HDR display. Captured scRGB content is passed through unchanged.
+        CPtr<IDXGISwapChain3> s3;
+        UINT support = 0;
+        if (SUCCEEDED(swap_.As(&s3)) &&
+            SUCCEEDED(s3->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, &support)) &&
+            (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) &&
+            SUCCEEDED(s3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709))) {
+            hdr_ = true;
+        } else {
+            LOGW("scRGB color space refused; falling back to SDR");
+            fmt_ = DXGI_FORMAT_R8G8B8A8_UNORM;
+            swap_.Reset();
+            return CreateSwapchain();                    // recreate as SDR
+        }
+    }
 
     CPtr<IDXGISwapChain2> s2;
     if (SUCCEEDED(swap_.As(&s2))) {

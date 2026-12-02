@@ -19,12 +19,16 @@ namespace fs {
 
 class ScalerChain {
 public:
-    static constexpr DXGI_FORMAT kWorkFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+    static constexpr DXGI_FORMAT kWorkFormatSdr = DXGI_FORMAT_R8G8B8A8_UNORM;
+    static constexpr DXGI_FORMAT kWorkFormatHdr = DXGI_FORMAT_R16G16B16A16_FLOAT;   // scRGB, values > 1
 
     // (Re)builds for the given input/output sizes. Returns false on error
     // (StatusText() says why).
+    // hdr: FP16 scRGB intermediates/outputs (RCAS is disabled: its lobe limiter
+    // assumes a [0, 1] range).
     bool Init(Device& dev, const Settings& s, uint32_t srcW, uint32_t srcH,
-              uint32_t outW, uint32_t outH);
+              uint32_t outW, uint32_t outH, bool hdr = false);
+    DXGI_FORMAT WorkFormat() const { return workFmt_; }
     void Shutdown();
 
     // Applies algorithm/sharpening changes; re-inits if sizes changed.
@@ -65,7 +69,8 @@ private:
     std::wstring userShader_;
     uint32_t sw_ = 0, sh_ = 0, ow_ = 0, oh_ = 0;
     float casAmount_ = 0, rcasAmount_ = 0;
-    bool  useCas_ = false, useRcas_ = false, built_ = false;
+    bool  useCas_ = false, useRcas_ = false, built_ = false, hdr_ = false;
+    DXGI_FORMAT workFmt_ = kWorkFormatSdr;
 
     std::wstring status_ = L"ok";
 };

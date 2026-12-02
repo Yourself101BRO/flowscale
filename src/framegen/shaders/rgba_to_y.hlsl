@@ -23,5 +23,10 @@ void main(uint3 dt : SV_DispatchThreadID)
 {
     if (dt.x >= dstSize.x || dt.y >= dstSize.y) return;
     const float3 c = texSrc.Load(int3(dt.x, dt.y, 0)).rgb;
-    dstY[dt.xy] = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float y = dot(c, float3(0.2126, 0.7152, 0.0722));
+    // HDR (scRGB, linear, 1.0 = SDR white): block matching needs a perceptual,
+    // bounded signal, so compress highlights and apply a display gamma.
+    // tParam is unused by this pass otherwise; FrameGen sets it to 1 in HDR.
+    if (tParam > 0.5) { y = max(y, 0.0); y = pow(y / (1.0 + y), 1.0 / 2.2); }   // SDR white -> 0.73
+    dstY[dt.xy] = saturate(y);
 }

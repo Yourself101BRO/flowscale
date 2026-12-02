@@ -7,11 +7,11 @@ namespace fs {
 
 static std::wstring ShaderRoot() { return ShaderDir() + L"\\scaling"; }
 
-static bool MakeRw(ID3D11Device* dev, uint32_t w, uint32_t h, CPtr<ID3D11Texture2D>& tex,
+static bool MakeRw(ID3D11Device* dev, DXGI_FORMAT fmt, uint32_t w, uint32_t h, CPtr<ID3D11Texture2D>& tex,
                    CPtr<ID3D11ShaderResourceView>* srv, CPtr<ID3D11UnorderedAccessView>& uav) {
     D3D11_TEXTURE2D_DESC td{};
     td.Width = std::max(1u, w); td.Height = std::max(1u, h); td.MipLevels = 1; td.ArraySize = 1;
-    td.Format = ScalerChain::kWorkFormat; td.SampleDesc.Count = 1;
+    td.Format = fmt; td.SampleDesc.Count = 1;
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
     if (FAILED(dev->CreateTexture2D(&td, nullptr, tex.ReleaseAndGetAddressOf()))) return false;
     if (srv && FAILED(dev->CreateShaderResourceView(tex.Get(), nullptr, srv->ReleaseAndGetAddressOf()))) return false;
@@ -19,9 +19,11 @@ static bool MakeRw(ID3D11Device* dev, uint32_t w, uint32_t h, CPtr<ID3D11Texture
 }
 
 bool ScalerChain::Init(Device& dev, const Settings& s, uint32_t srcW, uint32_t srcH,
-                       uint32_t outW, uint32_t outH) {
+                       uint32_t outW, uint32_t outH, bool hdr) {
     Shutdown();
     dev_ = &dev;
+    hdr_ = hdr;
+    workFmt_ = hdr ? kWorkFormatHdr : kWorkFormatSdr;
     sw_ = srcW; sh_ = srcH; ow_ = outW; oh_ = outH;
 
     cb_        = dev.CreateConstantBuffer(sizeof(ShaderParamsCB));
@@ -29,9 +31,9 @@ bool ScalerChain::Init(Device& dev, const Settings& s, uint32_t srcW, uint32_t s
     samLinear_ = dev.CreateSampler(true);
 
     ID3D11Device* d = dev.Dev();
-    if (!MakeRw(d, sw_, sh_, casTex_, &casSrv_, casUav_) ||
-        !MakeRw(d, ow_, oh_, outTex_, &outSrv_, outUav_) ||
-        !MakeRw(d, ow_, oh_, rcasTex_, nullptr, rcasUav_)) {
+    if (!MakeRw(d, workFmt_, sw_, sh_, casTex_, &casSrv_, casUav_) ||
+        !MakeRw(d, workFmt_, ow_, oh_, outTex_, &outSrv_, outUav_) ||
+        !MakeRw(d, workFmt_, ow_, oh_, rcasTex_, nullptr, rcasUav_)) {
         status_ = L"failed to create scaler textures";
         return false;
     }
@@ -72,7 +74,7 @@ bool ScalerChain::Build(const Settings& s) {
     casAmount_ = s.casAmount;
     rcasAmount_ = s.rcasAmount;
     useCas_  = casAmount_  > 0.001f;
-    useRcas_ = rcasAmount_ > 0.001f && s.algo != ScaleAlgo::Nearest;
+    useRcas_ = rcasAmount_ > 0.001f && s.algo != ScaleAlgo::Nearest && !hdr_;
     status_ = L"ok";
     built_ = true;
     return true;
@@ -81,13 +83,13 @@ bool ScalerChain::Build(const Settings& s) {
 bool ScalerChain::ApplySettings(Device& dev, const Settings& s, uint32_t srcW, uint32_t srcH,
                                 uint32_t outW, uint32_t outH) {
     if (!dev_ || srcW != sw_ || srcH != sh_ || outW != ow_ || outH != oh_)
-        return Init(dev, s, srcW, srcH, outW, outH);
+        return Init(dev, s, srcW, srcH, outW, outH, hdr_);
     if (s.algo != algo_ || s.userShaderName != userShader_)
         return Build(s);
     casAmount_ = s.casAmount;
     rcasAmount_ = s.rcasAmount;
     useCas_  = casAmount_  > 0.001f;
-    useRcas_ = rcasAmount_ > 0.001f && algo_ != ScaleAlgo::Nearest;
+    useRcas_ = rcasAmount_ > 0.001f && algo_ != ScaleAlgo::Nearest && !hdr_;
     return built_;
 }
 

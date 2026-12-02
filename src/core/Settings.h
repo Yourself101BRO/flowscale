@@ -29,7 +29,7 @@ struct Settings {
     bool       hudProtect = true;         // FG: keep static HUD / text unwarped
     bool       virtualCursor = false;     // EXPERIMENTAL: map the cursor for windowed games (hides the system cursor)
     bool       autoQuality = true;        // FG: lower flow quality when FlowScale's GPU time exceeds its budget
-    bool       hdrPass    = false;        // reserved: HDR pipeline not implemented yet (ignored)
+    bool       hdrPass    = false;        // HDR: FP16 scRGB pipeline when the output monitor is in HDR mode
     int        fpsCap     = 0;            // 0 = none; Adaptive FG: output target (0 = refresh)
     std::wstring outputMonitor;           // display device name (e.g. \\.\DISPLAY2); empty = follow the game window
     std::wstring userShaderName;          // file in shaders/user (when algo == UserShader)

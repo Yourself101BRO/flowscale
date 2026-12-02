@@ -21,7 +21,10 @@ public:
 
     // Creates the window + swapchain on `monitor` at desktop resolution.
     // Must be called on a thread that pumps messages (the UI thread).
-    bool Init(Device& dev, HMONITOR monitor);
+    // wantHdr: use an FP16 scRGB swap chain when the monitor is in HDR mode.
+    bool Init(Device& dev, HMONITOR monitor, bool wantHdr = false);
+    bool HdrActive() const { return hdr_; }
+    DXGI_FORMAT Format() const { return fmt_; }
     void Shutdown();
 
     // Blocks until the swapchain can accept another frame (<= timeoutMs).
@@ -51,7 +54,8 @@ public:
     uint32_t  Height()   const { return height_; }
     // Measured refresh rate when DXGI reports it, else the display-mode value.
     double    RefreshHz() const { return scanout_.RefreshHz() > 1.0 ? scanout_.RefreshHz() : refreshHz_; }
-    static constexpr DXGI_FORMAT kFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+    // Does the output on `monitor` currently run in HDR (BT.2100 PQ) mode?
+    static bool MonitorIsHdr(IDXGIFactory2* factory, HMONITOR monitor);
 
 private:
     bool CreateSwapchain();
@@ -66,6 +70,8 @@ private:
     bool     scanoutNew_ = false;
     Hud*     hud_ = nullptr;
     bool     tearingCap_ = false;
+    bool     hdr_ = false;
+    DXGI_FORMAT fmt_ = DXGI_FORMAT_R8G8B8A8_UNORM;
 
     CPtr<IDXGISwapChain1>        swap_;
     HANDLE                       waitable_ = nullptr;

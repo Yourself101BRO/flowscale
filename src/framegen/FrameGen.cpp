@@ -53,6 +53,7 @@ void FrameGen::ComputeYChain(YChain& y) {
         FgCb p{};
         p.srcSize[0] = w_; p.srcSize[1] = h_;
         p.dstSize[0] = w;  p.dstSize[1] = h;
+        p.tParam = (hdr_ && &cs == &toY_) ? 1.0f : 0.0f;    // rgba_to_y: perceptual luma for scRGB
         UploadCb(ctx, cb_.Get(), p);
         ctx->CSSetConstantBuffers(0, 1, cb_.GetAddressOf());
         ctx->CSSetShaderResources(0, 1, &srv);
@@ -147,9 +148,11 @@ bool FrameGen::AllocFlow() {
 }
 
 bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFmt,
-                    FgQuality q, float artifactSup, bool hudProtect) {
+                    FgQuality q, float artifactSup, bool hudProtect, bool hdr) {
     Shutdown();
     dev_ = &dev;
+    hdr_ = hdr;
+    outFmt_ = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
     w_ = srcW; h_ = srcH; fmt_ = srcFmt;
     try {
         const std::wstring dir = FgShaderDir();
@@ -170,7 +173,7 @@ bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFm
         BuildYChain(b_);
 
         // Generated output at source resolution (the scaler chain scales it after).
-        out_ = dev.CreateTexture(w_, h_, kOutFormat, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+        out_ = dev.CreateTexture(w_, h_, outFmt_, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
         ThrowIfFailed(dev.Dev()->CreateUnorderedAccessView(out_.Get(), nullptr, outUav_.GetAddressOf()), "fg out uav");
     } catch (const std::exception& e) {
         LOGE("FrameGen init failed: %s", e.what());

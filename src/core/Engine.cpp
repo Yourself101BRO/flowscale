@@ -107,16 +107,20 @@ bool Engine::Start(HWND target, const Settings& s, HWND notify) {
         { std::lock_guard<std::mutex> g(settingsMtx_); settings_ = s; }
         governor_.Reset(int(s.fgQuality));
 
-        capture_ = CreateCapture(dev_, target);
-        if (!capture_) { startError_ = L"could not capture this window"; return false; }
-
+        // Output first: it decides whether HDR is possible (monitor in HDR mode),
+        // and the capture format follows that decision.
         target_ = target;
         followTarget_ = s.outputMonitor.empty();
         outMonitor_ = ResolveOutputMonitor(target, s.outputMonitor);
-        if (!presenter_.Init(dev_, outMonitor_)) { startError_ = L"could not create the output window"; Stop(); return false; }
+        if (!presenter_.Init(dev_, outMonitor_, s.hdrPass)) { startError_ = L"could not create the output window"; Stop(); return false; }
+        hdr_ = presenter_.HdrActive();
+        if (s.hdrPass && !hdr_) LOGW("HDR requested but the output monitor is not in HDR mode: SDR pipeline");
         presenter_.SetHud(&hud_);
-        if (!hud_.Init(dev_, presenter_.Width(), presenter_.Height(), Presenter::kFormat))
+        if (!hud_.Init(dev_, presenter_.Width(), presenter_.Height(), presenter_.Format()))
             LOGW("HUD init failed; continuing without overlay");
+
+        capture_ = CreateCapture(dev_, target, hdr_);
+        if (!capture_) { startError_ = L"could not capture this window"; Stop(); return false; }
 
         if (!AllocateForSource(s)) { startError_ = L"scaler: " + scaler_.StatusText(); Stop(); return false; }
         // Experimental virtual cursor (windowed games only; full-monitor capture
@@ -196,14 +200,14 @@ bool Engine::AllocateForSource(const Settings& s) {
     realTex_ = dev_.CreateTexture(capW_, capH_, capFmt_, D3D11_BIND_SHADER_RESOURCE);
     outRect_ = ComputeOutputRect(capW_, capH_, presenter_.Width(), presenter_.Height(),
                                  int(s.scaleMode), s.scaleFactor);
-    if (!scaler_.Init(dev_, s, capW_, capH_, outRect_.w, outRect_.h)) {
+    if (!scaler_.Init(dev_, s, capW_, capH_, outRect_.w, outRect_.h, hdr_)) {
         LOGE("scaler init failed: %ls", scaler_.StatusText().c_str());
         return false;
     }
     fgReady_ = false;
     frameGen_.Shutdown();
     if (s.fgMode != FgMode::Off) {
-        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, EffectiveQuality(s), s.artifactSuppression, s.hudProtect);
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, EffectiveQuality(s), s.artifactSuppression, s.hudProtect, hdr_);
         if (!fgReady_) LOGE("frame generation init failed; running without FG");
     }
     LOGI("source %ux%u fmt %d -> output %ux%u", capW_, capH_, int(capFmt_), outRect_.w, outRect_.h);
@@ -248,7 +252,7 @@ void Engine::ApplyLive(const Settings& s) {
     if (s.fgMode == FgMode::Off) {
         if (fgReady_) { frameGen_.Shutdown(); fgReady_ = false; }
     } else if (!fgReady_) {
-        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, EffectiveQuality(s), s.artifactSuppression, s.hudProtect);
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, EffectiveQuality(s), s.artifactSuppression, s.hudProtect, hdr_);
     } else if (!frameGen_.ApplySettings(EffectiveQuality(s), s.artifactSuppression, s.hudProtect)) {
         frameGen_.Shutdown(); fgReady_ = false;
     }

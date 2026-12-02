@@ -5,7 +5,7 @@
 
 namespace fs {
 
-std::unique_ptr<ICapture> CreateCapture(Device& dev, HWND hwnd) {
+std::unique_ptr<ICapture> CreateCapture(Device& dev, HWND hwnd, bool hdr) {
     wchar_t cls[64]{};
     GetClassNameW(hwnd, cls, 64);
     const bool isDesktop = hwnd == GetDesktopWindow() || hwnd == GetShellWindow() ||
@@ -13,7 +13,7 @@ std::unique_ptr<ICapture> CreateCapture(Device& dev, HWND hwnd) {
 
     if (!isDesktop) {
         if (!WgcAvailable()) { LOGE("Windows.Graphics.Capture unavailable (needs Win10 1903+)"); return nullptr; }
-        auto c = std::make_unique<WGCCapture>(false);
+        auto c = std::make_unique<WGCCapture>(false, hdr);
         if (c->Start(dev, hwnd)) return c;
         return nullptr;
     }
@@ -21,11 +21,11 @@ std::unique_ptr<ICapture> CreateCapture(Device& dev, HWND hwnd) {
     // Desktop / whole monitor: Desktop Duplication first (lowest overhead),
     // then WGC monitor capture (works across GPUs).
     {
-        auto c = std::make_unique<DDACapture>();
+        auto c = std::make_unique<DDACapture>(hdr);
         if (c->Start(dev, hwnd)) return c;
     }
     if (WgcAvailable()) {
-        auto c = std::make_unique<WGCCapture>(true);
+        auto c = std::make_unique<WGCCapture>(true, hdr);
         if (c->Start(dev, hwnd)) return c;
     }
     LOGE("No capture backend could start for this target");

@@ -16,7 +16,7 @@ namespace fs {
 
 class WGCCapture final : public ICapture {
 public:
-    explicit WGCCapture(bool monitorMode = false) : monitorMode_(monitorMode) {}
+    explicit WGCCapture(bool monitorMode = false, bool hdr = false) : monitorMode_(monitorMode), hdr_(hdr) {}
     ~WGCCapture() override { Stop(); }
 
     bool Start(Device& dev, HWND hwnd) override;
@@ -24,15 +24,17 @@ public:
     bool IsMonitor() const override { return monitorMode_; }
     uint32_t    Width()  const override { return width_.load(std::memory_order_acquire); }
     uint32_t    Height() const override { return height_.load(std::memory_order_acquire); }
-    DXGI_FORMAT Format() const override { return DXGI_FORMAT_B8G8R8A8_UNORM; }
+    DXGI_FORMAT Format() const override { return hdr_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM; }
     HANDLE      FrameEvent() const override { return event_; }
     bool AcquireLatest(ID3D11DeviceContext* ctx, ID3D11Texture2D* dst, double* arrival) override;
     bool Closed() const override { return closed_.load(std::memory_order_relaxed); }
 
 private:
     void OnFrameArrived(winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const& sender);
+    winrt::Windows::Graphics::DirectX::DirectXPixelFormat PoolFormat() const;
 
     const bool monitorMode_;
+    const bool hdr_;
     Device* dev_ = nullptr;
     winrt::Windows::Graphics::Capture::GraphicsCaptureItem        item_{ nullptr };
     winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool pool_{ nullptr };

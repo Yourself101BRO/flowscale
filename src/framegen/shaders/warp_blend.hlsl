@@ -151,5 +151,5 @@ void main(uint3 dt : SV_DispatchThreadID)
         if (lock > 0.0) outC = lerp(outC, texCur.Load(int3(dt.xy, 0)).rgb, lock);
     }
 
-    dst[dt.xy] = float4(saturate(outC), 1.0);
+    dst[dt.xy] = float4(max(outC, 0.0), 1.0);     // UNORM targets clamp; FP16 (HDR) keeps > 1
 }

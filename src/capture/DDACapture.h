@@ -9,6 +9,7 @@ namespace fs {
 
 class DDACapture final : public ICapture {
 public:
+    explicit DDACapture(bool hdr = false) : hdr_(hdr) {}
     ~DDACapture() override { Stop(); }
 
     bool Start(Device& dev, HWND hwnd) override;   // hwnd = any window; its monitor is used
@@ -30,6 +31,7 @@ private:
     DXGI_FORMAT format_ = DXGI_FORMAT_B8G8R8A8_UNORM;
     double      lostSince_ = 0.0;
     bool        failed_ = false;
+    bool        hdr_ = false;
 };
 
 } // namespace fs

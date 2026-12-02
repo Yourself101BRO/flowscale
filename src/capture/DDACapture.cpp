@@ -32,7 +32,8 @@ bool DDACapture::Duplicate() {
     CPtr<IDXGIOutput5> out5;
     HRESULT hr = E_NOINTERFACE;
     if (SUCCEEDED(output_.As(&out5))) {
-        const DXGI_FORMAT fmts[] = { DXGI_FORMAT_B8G8R8A8_UNORM };
+        // HDR: request FP16 scRGB; SDR: BGRA8 (the OS converts either way).
+        const DXGI_FORMAT fmts[] = { hdr_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM };
         hr = out5->DuplicateOutput1(dev_->Dev(), 0, 1, fmts, dup_.GetAddressOf());
     }
     if (FAILED(hr)) hr = output_->DuplicateOutput(dev_->Dev(), dup_.GetAddressOf());

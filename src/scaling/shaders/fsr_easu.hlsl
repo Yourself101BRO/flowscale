@@ -29,5 +29,5 @@ void main(uint3 dt : SV_DispatchThreadID)
                AF1(dstSize.x), AF1(dstSize.y));    // output size
     AF3 c;
     FsrEasuF(c, AU2(dt.xy), con0, con1, con2, con3);
-    dst[dt.xy] = float4(saturate(c), 1.0);
+    dst[dt.xy] = float4(max(c, 0.0), 1.0);        // UNORM targets clamp; FP16 (HDR) keeps > 1
 }

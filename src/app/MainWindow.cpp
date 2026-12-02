@@ -45,7 +45,7 @@ namespace lay {
     constexpr int PanelPad   = 16;
     constexpr int FirstPanelY = 84;
     constexpr int TargetH  = 116;
-    constexpr int ScaleH   = 196;
+    constexpr int ScaleH   = 228;
     constexpr int FgH      = 258;
     constexpr int OverlayH = 142;
     constexpr int Gap      = 10;
@@ -269,6 +269,9 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (hit == HIT_SW_AUTOQ) {
             ui_.autoQuality = !ui_.autoQuality;
             ApplySettingsLive();
+        } else if (hit == HIT_SW_HDR) {
+            ui_.hdrPass = !ui_.hdrPass;
+            if (running_) { StopEngine(); StartEngine(); }   // formats change: restart
         } else if (hit == HIT_SW_VCURSOR) {
             ui_.virtualCursor = !ui_.virtualCursor;
             // Cursor hiding/confinement is set up at start: apply by restarting.
@@ -458,6 +461,8 @@ void MainWindow::Layout() {
         const int p = y;
         geo_.slScale = { mx + Dp(lay::PanelPad), p + Dp(104), mx + mw - Dp(lay::PanelPad), p + Dp(124) };
         geo_.slCas   = { mx + Dp(lay::PanelPad), p + Dp(152), mx + mw - Dp(lay::PanelPad), p + Dp(172) };
+        geo_.swHdr   = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(190),
+                         mx + mw - Dp(lay::PanelPad),      p + Dp(190) + Dp(20) };
         const int half = (mw - 2 * Dp(lay::PanelPad) - Dp(12)) / 2;
         MoveChild(IDC_ALGO, mx + Dp(lay::PanelPad), p + Dp(48), half, Dp(26));
         MoveChild(IDC_SCALEMODE, mx + Dp(lay::PanelPad) + half + Dp(12), p + Dp(48), half, Dp(26));
@@ -657,6 +662,9 @@ void MainWindow::PaintMain() {
         caption(mx + Dp(lay::PanelPad), p + Dp(132), mw / 2, L"Sharpen before scale (CAS)");
         Txt({ geo_.slCas.left, p + Dp(132), geo_.slCas.right, p + Dp(148) }, v, fValue_.Get(), pal::Text2);
         DrawSlider(geo_.slCas, ui_.casAmount, hover_ == HIT_SL_CAS || drag_ == HIT_SL_CAS);
+        Txt({ mx + Dp(lay::PanelPad), p + Dp(188), geo_.swHdr.left - Dp(10), p + Dp(210) },
+            L"HDR output (FP16 scRGB, needs Windows HDR on; RCAS off)", fLabel_.Get(), pal::Text2);
+        DrawSwitch(geo_.swHdr, ui_.hdrPass, hover_ == HIT_SW_HDR);
     }
     y += Dp(lay::ScaleH + lay::Gap);
 
@@ -727,6 +735,7 @@ int MainWindow::HitTest(int x, int y) const {
     if (InR(geo_.swHudLock, x, y)) return HIT_SW_HUDLOCK;
     if (InR(geo_.swAutoQ, x, y))  return HIT_SW_AUTOQ;
     if (InR(geo_.swVCursor, x, y)) return HIT_SW_VCURSOR;
+    if (InR(geo_.swHdr, x, y))     return HIT_SW_HDR;
     RECT crc{};
     GetClientRect(hwnd_, &crc);                          // same cutoff as PaintSidebar
     for (size_t i = 0; i < geo_.profileRows.size(); ++i) {
