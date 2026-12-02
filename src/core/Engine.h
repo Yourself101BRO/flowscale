@@ -19,6 +19,7 @@
 #include <vector>
 #include "capture/ICapture.h"
 #include "core/PacerMath.h"
+#include "core/QualityGovernor.h"
 #include "core/ScaleMath.h"
 #include "core/Settings.h"
 #include "core/Stats.h"
@@ -68,6 +69,9 @@ private:
     void ApplyLive(const Settings& s);
     void ConfigurePacer(const Settings& s);
     void SyncPacerWithFrameGen(const Settings& s);   // reset pacer when FG history was lost
+    FgQuality EffectiveQuality(const Settings& s) const {
+        return s.autoQuality ? FgQuality(governor_.Level()) : s.fgQuality;
+    }
     void WaitForWork(double deadline, bool polled);
     void ExitLoop(const std::wstring& why);
 
@@ -78,6 +82,7 @@ private:
     ScalerChain       scaler_;
     FrameGen          frameGen_;
     FramePacer        pacer_;
+    QualityGovernor   governor_;
     GpuTimer          gpuFrame_, gpuFlow_;
 
     CPtr<ID3D11Texture2D> realTex_;   // latest real frame at capture size/format

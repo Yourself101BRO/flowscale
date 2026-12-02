@@ -28,7 +28,7 @@ private:
     struct Geo {
         RECT scaleBtn{}, refresh{}, plus{}, minus{}, shaders{};
         RECT slScale{}, slCas{}, slRcas{}, slArt{};      // slider track rects
-        RECT swHud{}, swPred{}, swVrr{}, swHudLock{};     // switch rects
+        RECT swHud{}, swPred{}, swVrr{}, swHudLock{}, swAutoQ{};   // switch rects
         std::vector<RECT> profileRows;                   // [0] = "Default"
     } geo_;
 
@@ -36,7 +36,7 @@ private:
     enum {
         HIT_NONE = 0, HIT_SCALE, HIT_REFRESH, HIT_PLUS, HIT_MINUS, HIT_SHADERS,
         HIT_SL_SCALE, HIT_SL_CAS, HIT_SL_RCAS, HIT_SL_ART,
-        HIT_SW_HUD, HIT_SW_PRED, HIT_SW_VRR, HIT_SW_HUDLOCK,
+        HIT_SW_HUD, HIT_SW_PRED, HIT_SW_VRR, HIT_SW_HUDLOCK, HIT_SW_AUTOQ,
         HIT_PROFILE = 100,                               // + row index
     };
 

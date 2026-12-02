@@ -78,6 +78,7 @@ bool Engine::Start(HWND target, const Settings& s, HWND notify) {
             if (!dev_.Init(false)) { startError_ = L"no Direct3D 11 GPU device"; return false; }
         }
         { std::lock_guard<std::mutex> g(settingsMtx_); settings_ = s; }
+        governor_.Reset(int(s.fgQuality));
 
         capture_ = CreateCapture(dev_, target);
         if (!capture_) { startError_ = L"could not capture this window"; return false; }
@@ -99,6 +100,7 @@ bool Engine::Start(HWND target, const Settings& s, HWND notify) {
     }
 
     pacer_ = FramePacer{};
+    governor_.Reset(int(s.fgQuality));
     fgGeneration_ = fgReady_ ? frameGen_.Generation() : 0;
     ConfigurePacer(s);
     stats.Reset();
@@ -164,7 +166,7 @@ bool Engine::AllocateForSource(const Settings& s) {
     fgReady_ = false;
     frameGen_.Shutdown();
     if (s.fgMode != FgMode::Off) {
-        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression, s.hudProtect);
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, EffectiveQuality(s), s.artifactSuppression, s.hudProtect);
         if (!fgReady_) LOGE("frame generation init failed; running without FG");
     }
     LOGI("source %ux%u fmt %d -> output %ux%u", capW_, capH_, int(capFmt_), outRect_.w, outRect_.h);
@@ -197,6 +199,9 @@ void Engine::SyncPacerWithFrameGen(const Settings& s) {
 
 // Present thread: keeps scaler/FG/pacer in sync with the settings snapshot.
 void Engine::ApplyLive(const Settings& s) {
+    // The user's preset is the governor's ceiling; only a change of that
+    // ceiling resets it (other settings changes keep the learned level).
+    if (governor_.MaxLevel() != int(s.fgQuality)) governor_.Reset(int(s.fgQuality));
     const OutRect r = ComputeOutputRect(capW_, capH_, presenter_.Width(), presenter_.Height(),
                                         int(s.scaleMode), s.scaleFactor);
     outRect_ = r;
@@ -206,8 +211,8 @@ void Engine::ApplyLive(const Settings& s) {
     if (s.fgMode == FgMode::Off) {
         if (fgReady_) { frameGen_.Shutdown(); fgReady_ = false; }
     } else if (!fgReady_) {
-        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression, s.hudProtect);
-    } else if (!frameGen_.ApplySettings(s.fgQuality, s.artifactSuppression, s.hudProtect)) {
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, EffectiveQuality(s), s.artifactSuppression, s.hudProtect);
+    } else if (!frameGen_.ApplySettings(EffectiveQuality(s), s.artifactSuppression, s.hudProtect)) {
         frameGen_.Shutdown(); fgReady_ = false;
     }
     SyncPacerWithFrameGen(s);
@@ -326,7 +331,21 @@ void Engine::PresentLoop(std::stop_token st) {
             double ms = 0.0;
             while (gpuFrame_.Collect(ctx, &ms)) stats.OnGpuTime(ms);
             while (gpuFlow_.Collect(ctx, &ms))  stats.OnGpuFlowTime(ms);
-            stats.MaybePublish(submit, s.FgLabel(), Settings::AlgoName(s.algo));
+            const FgQuality eq = EffectiveQuality(s);
+            std::wstring fgLabel = s.FgLabel();
+            if (fgOn) fgLabel += std::wstring(L" \x00B7 ") + Settings::FgQualityName(eq) + (s.autoQuality ? L" (auto)" : L"");
+            if (stats.MaybePublish(submit, fgLabel, Settings::AlgoName(s.algo)) && fgOn && s.autoQuality) {
+                // Keep FlowScale inside its GPU budget (measured by timestamp queries).
+                const HudState h = stats.Snapshot();
+                if (governor_.Update(h.gpuMs, h.outFps, h.gpuFlowMs, h.srcFps)) {
+                    LOGI("auto quality: GPU load %.1f%% -> %ls", governor_.Load() * 100.0,
+                         Settings::FgQualityName(EffectiveQuality(s)));
+                    if (!frameGen_.ApplySettings(EffectiveQuality(s), s.artifactSuppression, s.hudProtect)) {
+                        frameGen_.Shutdown(); fgReady_ = false;
+                    }
+                    SyncPacerWithFrameGen(s);
+                }
+            }
         }
     } catch (const std::exception& e) {
         LOGE("present loop exception: %s", e.what());

@@ -261,6 +261,9 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (hit == HIT_SW_HUDLOCK) {
             ui_.hudProtect = !ui_.hudProtect;
             ApplySettingsLive();
+        } else if (hit == HIT_SW_AUTOQ) {
+            ui_.autoQuality = !ui_.autoQuality;
+            ApplySettingsLive();
         } else if (hit >= HIT_PROFILE) {
             SelectProfile(hit - HIT_PROFILE);
         }
@@ -458,6 +461,8 @@ void MainWindow::Layout() {
                         mx + mw - Dp(lay::PanelPad),      p + Dp(184) + Dp(20) };
         geo_.swHudLock = { mx + Dp(lay::PanelPad) + half - sw, p + Dp(216),
                            mx + Dp(lay::PanelPad) + half,      p + Dp(216) + Dp(20) };
+        geo_.swAutoQ   = { mx + mw - Dp(lay::PanelPad) - sw, p + Dp(216),
+                           mx + mw - Dp(lay::PanelPad),      p + Dp(216) + Dp(20) };
         y += Dp(lay::FgH + lay::Gap);
     }
     {   // OVERLAY
@@ -642,7 +647,8 @@ void MainWindow::PaintMain() {
         const int p = y;
         const int half = (mw - 2 * Dp(lay::PanelPad) - Dp(12)) / 2;
         caption(mx + Dp(lay::PanelPad), p + Dp(30), half, L"Mode");
-        caption(mx + Dp(lay::PanelPad) + half + Dp(12), p + Dp(30), half, L"Flow quality");
+        caption(mx + Dp(lay::PanelPad) + half + Dp(12), p + Dp(30), half,
+                ui_.autoQuality ? L"Flow quality (max, auto)" : L"Flow quality");
 
         wchar_t v[32];
         swprintf_s(v, L"%d%%", int(ui_.rcasAmount * 100.f + 0.5f));
@@ -664,6 +670,9 @@ void MainWindow::PaintMain() {
         Txt({ mx + Dp(lay::PanelPad), p + Dp(214), geo_.swHudLock.left - Dp(8), p + Dp(236) },
             L"Protect HUD / text", fLabel_.Get(), pal::Text2);
         DrawSwitch(geo_.swHudLock, ui_.hudProtect, hover_ == HIT_SW_HUDLOCK);
+        Txt({ mx + mw / 2 + Dp(12), p + Dp(214), geo_.swAutoQ.left - Dp(8), p + Dp(236) },
+            L"Auto quality (GPU budget)", fLabel_.Get(), pal::Text2);
+        DrawSwitch(geo_.swAutoQ, ui_.autoQuality, hover_ == HIT_SW_AUTOQ);
     }
     y += Dp(lay::FgH + lay::Gap);
 
@@ -694,6 +703,7 @@ int MainWindow::HitTest(int x, int y) const {
     if (InR(geo_.swPred, x, y))   return HIT_SW_PRED;
     if (InR(geo_.swVrr, x, y))    return HIT_SW_VRR;
     if (InR(geo_.swHudLock, x, y)) return HIT_SW_HUDLOCK;
+    if (InR(geo_.swAutoQ, x, y))  return HIT_SW_AUTOQ;
     RECT crc{};
     GetClientRect(hwnd_, &crc);                          // same cutoff as PaintSidebar
     for (size_t i = 0; i < geo_.profileRows.size(); ++i) {

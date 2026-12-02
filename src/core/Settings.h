@@ -27,6 +27,7 @@ struct Settings {
     bool       showHud    = true;
     bool       allowTearing = false;      // VRR / tearing present (Present(0, ALLOW_TEARING))
     bool       hudProtect = true;         // FG: keep static HUD / text unwarped
+    bool       autoQuality = true;        // FG: lower flow quality when FlowScale's GPU time exceeds its budget
     bool       hdrPass    = false;        // reserved: HDR pipeline not implemented yet (ignored)
     int        fpsCap     = 0;            // 0 = none; Adaptive FG: output target (0 = refresh)
     std::wstring userShaderName;          // file in shaders/user (when algo == UserShader)

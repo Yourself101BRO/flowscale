@@ -8,6 +8,7 @@
 #include "../src/core/PacerMath.h"
 #include "../src/core/FlowMath.h"
 #include "../src/core/ScaleMath.h"
+#include "../src/core/QualityGovernor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -514,6 +515,39 @@ static void TestHudLock() {
     CHECK(fs::flow::StaticDetailLock(prev, cur, W, H, 40, 35) == 0.0f);
 }
 
+// ------------------------------------------------------- quality governor --
+static void TestQualityGovernor() {
+    fs::QualityGovernor g;              // budget 25 %, drop after 2, rise after 8
+    g.Reset(2);
+    // 1.5 ms/output at 165 fps + 3 ms/flow at 60 fps = 0.4275 load: over budget.
+    CHECK(!g.Update(1.5, 165, 3.0, 60));         // 1st window over: no change yet (hysteresis)
+    CHECK(g.Update(1.5, 165, 3.0, 60));          // 2nd: drop to Balanced
+    CHECK(g.Level() == 1);
+    CHECK(Near(g.Load(), 0.4275, 1e-9));
+    // Comfort band (between 45 % and 100 % of budget): stays put forever.
+    for (int i = 0; i < 50; ++i) CHECK(!g.Update(0.6, 165, 1.0, 60));   // 0.159 load
+    CHECK(g.Level() == 1);
+    // Clear headroom: rises after 8 consecutive windows, never above the user's max.
+    for (int i = 0; i < 7; ++i) CHECK(!g.Update(0.2, 165, 0.5, 60));    // 0.063 load
+    CHECK(g.Update(0.2, 165, 0.5, 60));
+    CHECK(g.Level() == 2);
+    for (int i = 0; i < 20; ++i) g.Update(0.2, 165, 0.5, 60);
+    CHECK(g.Level() == 2);
+    // A single spike does not drop quality; never below Performance.
+    CHECK(!g.Update(5.0, 165, 5.0, 60));
+    CHECK(!g.Update(0.6, 165, 1.0, 60));
+    CHECK(g.Level() == 2);
+    for (int i = 0; i < 20; ++i) g.Update(5.0, 165, 5.0, 60);
+    CHECK(g.Level() == 0);
+    // User max = Performance: nothing to govern upward.
+    g.Reset(0);
+    for (int i = 0; i < 20; ++i) g.Update(0.1, 60, 0.1, 30);
+    CHECK(g.Level() == 0);
+    // Idle (no presents): no information, no change.
+    g.Reset(2);
+    CHECK(!g.Update(0, 0, 0, 0));
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -542,6 +576,7 @@ static void TestOutputRect() {
 
 int main() {
     TestOutputRect();
+    TestQualityGovernor();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();
