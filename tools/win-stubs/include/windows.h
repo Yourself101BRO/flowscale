@@ -467,3 +467,6 @@ struct EXCEPTION_POINTERS;
 typedef LONG (*LPTOP_LEVEL_EXCEPTION_FILTER)(EXCEPTION_POINTERS*);
 #define EXCEPTION_CONTINUE_SEARCH 0
 inline LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER) { return nullptr; }
+inline HWND GetForegroundWindow() { return nullptr; }
+#define GA_ROOTOWNER 3
+inline HWND GetAncestor(HWND, UINT) { return nullptr; }

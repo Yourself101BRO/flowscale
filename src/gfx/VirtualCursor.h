@@ -1,6 +1,8 @@
 // FlowScale — virtual cursor for windowed games (experimental, opt-in).
 //
 // While active:
+//   * only while the game (or a window it owns) is in the foreground — after
+//     Alt+Tab the cursor is released and shown again immediately,
 //   * the system cursor is hidden (Magnification API MagShowSystemCursor),
 //   * the REAL cursor is confined to the game's captured area (ClipCursor),
 //     so clicks and hovers land on the game pixel the user is pointing at,
@@ -60,6 +62,7 @@ private:
     CursorMap  map_{};
     CursorSprite sprite_{};
     bool       active_ = false;
+    bool       suspended_ = false;                 // game not in the foreground: cursor released
     double     lastClip_ = 0.0;
 };
 

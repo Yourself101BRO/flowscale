@@ -127,18 +127,35 @@ bool VirtualCursor::CaptureShape(HCURSOR c) {
     return true;
 }
 
+// True when the game (or a window it owns, e.g. a dialog) is in the foreground.
+static bool TargetIsForeground(HWND target) {
+    HWND fg = GetForegroundWindow();
+    if (!fg || !target) return false;
+    return fg == target || GetAncestor(fg, GA_ROOTOWNER) == GetAncestor(target, GA_ROOTOWNER);
+}
+
 CursorDraw VirtualCursor::Update(int monitorOriginX, int monitorOriginY, uint32_t captureW, uint32_t captureH) {
     CursorDraw d;
     if (!active_) return d;
     const double now = Timer::Now();
-    if (now - lastClip_ > 0.25) {                 // window moved/resized, or clip was reset
+    if (now - lastClip_ > 0.1) {
         lastClip_ = now;
-        if (IsWindow(target_) && RefreshSourceRect(captureW, captureH)) {
+        // Only take over the cursor while the game is in the foreground: after
+        // Alt+Tab the user must get a normal, free cursor immediately.
+        const bool fg = IsWindow(target_) && TargetIsForeground(target_);
+        if (!fg) {
+            if (g_cursorClipped.exchange(false)) ClipCursor(nullptr);
+            if (g_cursorHidden.exchange(false)) MagShowSystemCursor(TRUE);
+            suspended_ = true;
+        } else if (RefreshSourceRect(captureW, captureH)) {   // also follows window moves/resizes
             const ScreenRect& s = map_.Source();
             const RECT clip{ s.x, s.y, s.x + s.w, s.y + s.h };
             if (ClipCursor(&clip)) g_cursorClipped = true;
+            if (!g_cursorHidden && MagShowSystemCursor(FALSE)) g_cursorHidden = true;
+            suspended_ = false;
         }
     }
+    if (suspended_) return d;                     // the real cursor is in use elsewhere
     CURSORINFO ci{};
     ci.cbSize = sizeof(ci);
     if (!GetCursorInfo(&ci) || !(ci.flags & CURSOR_SHOWING) || !ci.hCursor) return d;   // game hid it
