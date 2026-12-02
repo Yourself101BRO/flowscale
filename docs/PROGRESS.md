@@ -148,3 +148,20 @@ GPU cost of the added passes: **not measured** (needs hardware; the HUD shows it
   (detected via `IDXGIOutput6::GetDesc1`); otherwise SDR. GPU tests on WARP cover FP16 scaling
   (constant 3.5 through four scalers) and FP16 frame generation (highlight 4.5 preserved,
   t = 1 exact). On an HDR display: PENDING.
+- CI run 46934367258 (HDR): FP16 constant 3.5 exact through Bilinear / Lanczos-3 / FS1 / FSR 1;
+  FP16 frame generation keeps the 4.5 highlight (peak 4.500), t = 1 max error 0.0001; 49/49.
+- CI run 46934588257 (processing-GPU choice + HDR-aware RCAS): FP16 RCAS on a 1.0 → 4.0 edge
+  gives [0.714, 5.164] (linear overshoot 39 % of the step, ≈ 4 % of range in the tone-mapped
+  space where it sharpens — visual check on an HDR display PENDING); constant 3.5 max error
+  0.002; 52/52 GPU checks.
+
+### Phase 2 status (end of 2026-12-02)
+
+Done and CI-verified (WARP + MSVC): bidirectional occlusion-aware frame generation; anti-aliased
+pyramid + multi-candidate / full-res / median / bilateral flow; HUD lock; x2–x8 + Adaptive +
+predictive pacing; Auto quality governor; scanout feedback; FSR 1; HDR end to end; multi-monitor;
+processing-GPU choice; virtual cursor (experimental).
+
+Blocked on the user: NVIDIA OFA route ([NVOFA.md](NVOFA.md)); neural FG (needs a trained model
+and approval to build the D3D12/DirectML interop). Needs the user's hardware: everything marked
+PENDING above (GPU cost, real latency, VRR with the click-through window, HDR look, cursor).
