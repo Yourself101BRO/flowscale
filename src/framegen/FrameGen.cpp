@@ -99,12 +99,16 @@ void FrameGen::EstimateFlow(YChain& from, YChain& to, Flow& out) {
     pass(coarse_, from.quartSrv.Get(), to.quartSrv.Get(), nullptr, nullptr, flowA_.uav.Get());
     // `out` still holds the previous frame's field of this direction: it is the
     // temporal seed candidate, then gets overwritten by the median pass.
-    if (useRefine_) pass(refine_, from.halfSrv.Get(), to.halfSrv.Get(), flowA_.srv.Get(), out.srv.Get(), flowB_.uav.Get());
-    else            ctx->CopyResource(flowB_.tex.Get(), flowA_.tex.Get());
-    // Median (outliers) into scratch M, then edge-aware smoothing (jitter) into
+    if (useRefine_) {
+        pass(refine_, from.halfSrv.Get(), to.halfSrv.Get(), flowA_.srv.Get(), out.srv.Get(), flowB_.uav.Get());
+        pass(full_,   from.fullSrv.Get(), to.fullSrv.Get(), flowB_.srv.Get(), nullptr, flowM_.uav.Get());
+    } else {
+        ctx->CopyResource(flowM_.tex.Get(), flowA_.tex.Get());
+    }
+    // Median (outliers) into scratch B, then edge-aware smoothing (jitter) into
     // the final field, guided by the luma of the frame the field lives on.
-    pass(median_, flowB_.srv.Get(), nullptr, nullptr, nullptr, flowM_.uav.Get());
-    pass(smooth_, flowM_.srv.Get(), to.quartSrv.Get(), nullptr, nullptr, out.uav.Get());
+    pass(median_, flowM_.srv.Get(), nullptr, nullptr, nullptr, flowB_.uav.Get());
+    pass(smooth_, flowB_.srv.Get(), to.quartSrv.Get(), nullptr, nullptr, out.uav.Get());
 }
 
 void FrameGen::RecomputeFlow() {
@@ -153,6 +157,7 @@ bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFm
         if (!down2x_.Compile(dev.Dev(), dir + L"\\downsample2x.hlsl")) return false;
         if (!coarse_.Compile(dev.Dev(), dir + L"\\flow_coarse.hlsl")) return false;
         if (!refine_.Compile(dev.Dev(), dir + L"\\flow_refine.hlsl")) return false;
+        if (!full_.Compile(dev.Dev(), dir + L"\\flow_full.hlsl"))     return false;
         if (!median_.Compile(dev.Dev(), dir + L"\\flow_median.hlsl")) return false;
         if (!smooth_.Compile(dev.Dev(), dir + L"\\flow_smooth.hlsl")) return false;
         if (!blend_.Compile(dev.Dev(), dir + L"\\warp_blend.hlsl"))   return false;

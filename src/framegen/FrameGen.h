@@ -5,8 +5,9 @@
 //   for both directions (backward: cur -> prev on cur cells; forward: prev -> cur
 //   on prev cells):
 //     flow_coarse (1/4-res SAD search) -> flowA
-//     flow_refine (1/2-res, seeded, parabola sub-pixel) -> flowB
-//     flow_median (3x3 outlier removal) -> flowM
+//     flow_refine (1/2-res, multi-candidate seeded) -> flowB
+//     flow_full   (full-res ±2 px, 8x8 block, parabola sub-pixel) -> flowM
+//     flow_median (3x3 outlier removal) -> flowB
 //     flow_smooth (edge-aware joint bilateral, guided by luma) -> bwd_ / fwd_
 // On generated ticks:
 //   warp_blend(prev, cur, bwd, fwd, t) -> generated RGBA (source resolution):
@@ -84,7 +85,7 @@ public:
         return level == 0 ? y.full.Get() : level == 1 ? y.half.Get() : y.quart.Get();
     }
     ID3D11Texture2D* CoarseScratch()  const { return flowA_.tex.Get(); }
-    ID3D11Texture2D* RefinedScratch() const { return flowB_.tex.Get(); }
+    ID3D11Texture2D* RefinedScratch() const { return flowM_.tex.Get(); }   // full-res refined (pre-median)
     ID3D11Texture2D* ForwardFlow()  const { return fwd_.tex.Get(); }
     int              GridStep()     const { return gridStep_; }
     uint32_t    Width()  const { return w_; }
@@ -114,14 +115,14 @@ private:
 
     // A/B: coarse/refined scratch; bwd_/fwd_: final (median-filtered) fields.
     struct Flow { CPtr<ID3D11Texture2D> tex; CPtr<ID3D11ShaderResourceView> srv; CPtr<ID3D11UnorderedAccessView> uav; };
-    Flow flowA_, flowB_, flowM_, bwd_, fwd_;   // M: median output
+    Flow flowA_, flowB_, flowM_, bwd_, fwd_;   // A coarse, B half-res then median, M full-res
     void EstimateFlow(YChain& from, YChain& to, Flow& out);   // field on `to` cells, pointing to -> from
     CPtr<ID3D11Texture2D> out_;             // RGBA8 (typed-UAV safe on all D3D11 HW)
     CPtr<ID3D11UnorderedAccessView> outUav_;
     CPtr<ID3D11Buffer> cb_;
     CPtr<ID3D11SamplerState> samPoint_, samLinear_;
 
-    CShader toY_, down2x_, coarse_, refine_, median_, smooth_, blend_;
+    CShader toY_, down2x_, coarse_, refine_, full_, median_, smooth_, blend_;
 
     // Tunables (quality preset + artifact suppression slider).
     int   coarseR_ = 12, refineR_ = 5;
