@@ -9,6 +9,7 @@
 #include "../src/core/FlowMath.h"
 #include "../src/core/ScaleMath.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -289,6 +290,118 @@ static void TestOcclusionWeight() {
     CHECK(fs::flow::OcclusionWeight(0.0f, 1.0f, 0.1f, 10.0f) < 1e-3f);
 }
 
+static void TestMedian9Network() {
+    std::mt19937 rng(5);
+    std::uniform_int_distribution<int> d(-4, 4);           // many ties on purpose
+    for (int it = 0; it < 20000; ++it) {
+        float a[9], b[9];
+        for (int i = 0; i < 9; ++i) a[i] = b[i] = float(d(rng));
+        std::nth_element(b, b + 4, b + 9);
+        CHECK(fs::flow::Median9(a) == b[4]);
+    }
+}
+
+// --------------------------------------------- occlusion-aware interpolation --
+// A textured square moves 8 px right over a textured static background. With
+// exact flows, the bidirectional scheme must reproduce the true intermediate
+// frame (incl. the strips being covered and revealed), and must clearly beat
+// the previous single-flow scheme.
+struct SquareScene {
+    static constexpr int W = 96, H = 32, X0 = 24, Y0 = 8, S = 16, D = 8;
+    std::vector<float> bg, fg;
+    SquareScene() {
+        std::mt19937 rng(11);
+        std::uniform_real_distribution<float> lo(0.0f, 0.4f), hi(0.6f, 1.0f);
+        bg.resize(size_t(W) * H); fg.resize(size_t(S) * S);
+        for (auto& v : bg) v = lo(rng);
+        for (auto& v : fg) v = hi(rng);
+    }
+    // Frame with the square's left edge at x0 (integer).
+    std::vector<float> Frame(int x0) const {
+        auto f = bg;
+        for (int y = 0; y < S; ++y)
+            for (int x = 0; x < S; ++x)
+                if (x0 + x >= 0 && x0 + x < W) f[size_t(Y0 + y) * W + x0 + x] = fg[size_t(y) * S + x];
+        return f;
+    }
+    fs::flow::DenseFlow Field(int x0, float du) const {    // du inside the square, 0 outside
+        fs::flow::DenseFlow F; F.w = W; F.h = H;
+        F.u.assign(size_t(W) * H, 0.0f); F.v.assign(size_t(W) * H, 0.0f);
+        for (int y = Y0; y < Y0 + S; ++y)
+            for (int x = x0; x < x0 + S; ++x) F.u[size_t(y) * W + x] = du;
+        return F;
+    }
+};
+
+static double MaeAwayFromEdges(const std::vector<float>& a, const std::vector<float>& b, int sqX0) {
+    const int W = SquareScene::W, H = SquareScene::H;
+    double acc = 0; int n = 0;
+    for (int y = 1; y < H - 1; ++y)
+        for (int x = 1; x < W - 1; ++x) {
+            const bool nearX = std::abs(x - sqX0) <= 1 || std::abs(x - (sqX0 + SquareScene::S)) <= 1;
+            const bool nearY = std::abs(y - SquareScene::Y0) <= 1 || std::abs(y - (SquareScene::Y0 + SquareScene::S)) <= 1;
+            if (nearX || nearY) continue;                 // exclude the 1-px band around true edges
+            acc += std::fabs(a[size_t(y) * W + x] - b[size_t(y) * W + x]);
+            ++n;
+        }
+    return acc / n;
+}
+
+static void TestOcclusionAwareInterpolation() {
+    const SquareScene sc;
+    const auto prev = sc.Frame(SquareScene::X0);
+    const auto cur  = sc.Frame(SquareScene::X0 + SquareScene::D);
+    const auto Fb = sc.Field(SquareScene::X0 + SquareScene::D, -float(SquareScene::D)); // on cur
+    const auto Ff = sc.Field(SquareScene::X0, float(SquareScene::D));                   // on prev
+    for (float t : { 0.25f, 0.5f, 0.75f }) {
+        const int x0t = SquareScene::X0 + int(SquareScene::D * t);      // integer for these t
+        const auto truth = sc.Frame(x0t);
+        const auto ours  = fs::flow::InterpolateBidirectional(prev, cur, Fb, Ff, SquareScene::W, SquareScene::H, t);
+        const auto naive = fs::flow::InterpolateNaive(prev, cur, Fb, SquareScene::W, SquareScene::H, t);
+        const double eOurs = MaeAwayFromEdges(ours, truth, x0t);
+        const double eNaive = MaeAwayFromEdges(naive, truth, x0t);
+        printf("  interp t=%.2f  MAE bidirectional %.4f  naive %.4f\n", double(t), eOurs, eNaive);
+        CHECK(eOurs < 0.001);                    // essentially exact away from edges
+        CHECK(eOurs * 10.0 < eNaive);            // and an order of magnitude better than the old scheme
+    }
+}
+
+// Round-trip / residual classification on the four interesting regions.
+static void TestSideClassification() {
+    const SquareScene sc;
+    const auto Fb = sc.Field(SquareScene::X0 + SquareScene::D, -float(SquareScene::D));
+    const auto Ff = sc.Field(SquareScene::X0, float(SquareScene::D));
+    const float t = 0.5f, y = float(SquareScene::Y0 + 8);
+    using fs::flow::SolveSide;
+    // Revealed background (left strip, x in [24, 28)): only cur has a valid, used solution.
+    {
+        const auto c = SolveSide(Fb, Ff, 25.0f, y, 1.0f - t), p = SolveSide(Ff, Fb, 25.0f, y, t);
+        float wp, wc; fs::flow::OcclusionAwareWeights(p, c, t, 0.5f, 2.0f, wp, wc);
+        CHECK(wc > 0.95f);
+    }
+    // Covered-at-t but still square (x in [28, 32)): prev side (the square) wins.
+    {
+        const auto c = SolveSide(Fb, Ff, 30.0f, y, 1.0f - t), p = SolveSide(Ff, Fb, 30.0f, y, t);
+        float wp, wc; fs::flow::OcclusionAwareWeights(p, c, t, 0.5f, 2.0f, wp, wc);
+        CHECK(p.roundTrip < 0.01f);
+        CHECK(wp > 0.95f);
+    }
+    // Inside the square, interior: both sides consistent -> plain time blend.
+    {
+        const auto c = SolveSide(Fb, Ff, 36.0f, y, 1.0f - t), p = SolveSide(Ff, Fb, 36.0f, y, t);
+        float wp, wc; fs::flow::OcclusionAwareWeights(p, c, t, 0.5f, 2.0f, wp, wc);
+        CHECK(Near(wp, 0.5, 1e-3) && Near(wc, 0.5, 1e-3));
+    }
+    // Background about to be covered (x in [44, 48)): cur iteration does not
+    // converge, prev background is used.
+    {
+        const auto c = SolveSide(Fb, Ff, 45.0f, y, 1.0f - t), p = SolveSide(Ff, Fb, 45.0f, y, t);
+        CHECK(c.residual > 1.0f);
+        float wp, wc; fs::flow::OcclusionAwareWeights(p, c, t, 0.5f, 2.0f, wp, wc);
+        CHECK(wp > 0.95f);
+    }
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -317,6 +430,9 @@ static void TestOutputRect() {
 
 int main() {
     TestOutputRect();
+    TestMedian9Network();
+    TestOcclusionAwareInterpolation();
+    TestSideClassification();
     TestPacerOffShowsEachFrameOnce();
     TestPacerFixedX2Schedule();
     TestPacerFixedX4Sequence();

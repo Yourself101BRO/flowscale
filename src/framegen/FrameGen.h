@@ -2,10 +2,16 @@
 //
 // Pipeline on every new real frame:
 //   rgba_to_y  -> yA (full)  -> downsample2x -> yB (1/2) -> downsample2x -> yC (1/4)
-//   flow_coarse(Yc_prev, Yc_cur) -> flowA   (search, 1/4-res SAD, source-px vectors)
-//   flow_refine(Yb_prev, Yb_cur, flowA) -> flowB (+ parabola sub-pixel)
+//   for both directions (backward: cur -> prev on cur cells; forward: prev -> cur
+//   on prev cells):
+//     flow_coarse (1/4-res SAD search) -> flowA
+//     flow_refine (1/2-res, seeded, parabola sub-pixel) -> flowB
+//     flow_median (3x3 outlier removal) -> bwd_ / fwd_
 // On generated ticks:
-//   warp_blend(prev, cur, Yfull both, flowB, t) -> generated RGBA (source resolution)
+//   warp_blend(prev, cur, bwd, fwd, t) -> generated RGBA (source resolution):
+//   per output pixel, solves both sides' source positions by fixed-point
+//   iteration and weights them by convergence and forward/backward
+//   consistency (occlusion reasoning; CPU reference fs::flow::InterpolateBidirectional).
 // The scaler chain treats generated frames exactly like real ones afterwards.
 #pragma once
 #include <cmath>
@@ -20,8 +26,8 @@ struct FgCb {
     uint32_t srcSize[2];
     uint32_t dstSize[2];
     float    tParam;
-    float    tau;
-    float    kOcc;
+    float    sigmaRes;    // warp: residual tolerance of the fixed-point solve (px)
+    float    sigmaRt;     // warp: forward/backward round-trip tolerance (px)
     float    flowClamp;
     int32_t  searchR;
     int32_t  refineR;
@@ -91,15 +97,16 @@ private:
     YChain a_, b_;                          // a = previous real frame, b = latest
     bool hasPrev_ = false, hasCur_ = false;
 
-    CPtr<ID3D11Texture2D> flowA_, flowB_;
-    CPtr<ID3D11ShaderResourceView> flowASrv_, flowBSrv_;
-    CPtr<ID3D11UnorderedAccessView> flowAUav_, flowBUav_;
+    // A/B: coarse/refined scratch; bwd_/fwd_: final (median-filtered) fields.
+    struct Flow { CPtr<ID3D11Texture2D> tex; CPtr<ID3D11ShaderResourceView> srv; CPtr<ID3D11UnorderedAccessView> uav; };
+    Flow flowA_, flowB_, bwd_, fwd_;
+    void EstimateFlow(YChain& from, YChain& to, Flow& out);   // field on `to` cells, pointing to -> from
     CPtr<ID3D11Texture2D> out_;             // RGBA8 (typed-UAV safe on all D3D11 HW)
     CPtr<ID3D11UnorderedAccessView> outUav_;
     CPtr<ID3D11Buffer> cb_;
     CPtr<ID3D11SamplerState> samPoint_, samLinear_;
 
-    CShader toY_, down2x_, coarse_, refine_, blend_;
+    CShader toY_, down2x_, coarse_, refine_, median_, blend_;
 
     // Tunables (quality preset + artifact suppression slider).
     int   coarseR_ = 12, refineR_ = 5;
@@ -107,7 +114,7 @@ private:
     int   allocStep_ = 0;
     uint32_t generation_ = 0;                   // grid step the flow textures were sized for
     bool  useRefine_ = true;
-    float tau_ = 0.10f, kOcc_ = 14.0f, clampFrac_ = 0.12f;
+    float sigmaRes_ = 0.9f, sigmaRt_ = 2.5f, clampFrac_ = 0.12f;
 };
 
 } // namespace fs

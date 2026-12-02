@@ -44,7 +44,8 @@ Legend: ✅ fixed · 🟡 partially fixed / needs hardware verification · ❌ o
 | C3 | Flow grid sized before the quality preset set its step: "Performance" (16 px) ran on textures allocated for 8 px; live quality change never reallocated. | ✅ allocation follows the preset, re-allocated on change |
 | C4 | Window resize: WGC pool never recreated, copies silently failed (frozen image). | ✅ pool recreated in the handler; engine re-allocates |
 | C5 | Generated-FPS counter never incremented (HUD always "OFF"); source FPS from a 2-sample span. | ✅ real / generated / output FPS measured separately |
-| C6 | Warp uses the cur-anchored flow sampled at the intermediate position; occlusion handling is a luma heuristic; no bidirectional consistency check. | ❌ quality work, roadmap P2 |
+| C6 | Warp uses the cur-anchored flow sampled at the intermediate position; occlusion handling is a luma heuristic; no bidirectional consistency check. | ✅ Phase 2: bidirectional flow, fixed-point intermediate warp, round-trip occlusion test (unit-tested reference); pending hardware evaluation |
+| C7 | Flow vectors were measured at each cell's top-left corner but sampled as if at the cell centre (half-cell = 4 px offset at grid 8). | ✅ measured at cell centres |
 
 ## D. Capture
 

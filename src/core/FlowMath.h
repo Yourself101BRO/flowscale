@@ -103,4 +103,122 @@ inline FlowField EstimateFlow(const std::vector<float>& prevY, const std::vector
     return f;
 }
 
+// ----------------------------------------------------------- median of 9 --
+// Same 19-compare sorting network as flow_median.hlsl (Paeth/Devillard).
+inline float Median9(float p[9]) {
+    auto s2 = [&](int a, int b) { const float lo = std::min(p[a], p[b]); p[b] = std::max(p[a], p[b]); p[a] = lo; };
+    s2(1, 2); s2(4, 5); s2(7, 8); s2(0, 1); s2(3, 4); s2(6, 7);
+    s2(1, 2); s2(4, 5); s2(7, 8); s2(0, 3); s2(5, 8); s2(4, 7);
+    s2(3, 6); s2(1, 4); s2(2, 5); s2(4, 7); s2(4, 2); s2(6, 4);
+    s2(4, 2);
+    return p[4];
+}
+
+// ------------------------------------------ bidirectional, occlusion-aware --
+// Executable specification of warp_blend.hlsl (Phase 2). Flows are given as
+// dense fields here; the GPU samples the same math from a coarse grid.
+//
+//   Fb : defined on CUR pixels, points cur -> prev   (backward flow)
+//   Ff : defined on PREV pixels, points prev -> cur  (forward flow)
+//
+// For an output pixel x at time t in (0,1), content seen at x came either
+//   from the cur frame at p with  p + (1-t)·Fb(p) = x   (cur side), or
+//   from the prev frame at q with q + t·Ff(q)     = x   (prev side).
+// Both equations are solved by fixed-point iteration starting at x. A side is
+// trusted when (a) the iteration converged (small residual) and (b) its
+// motion round-trips (content visible in both frames). This separates
+// content being covered (only the prev side is consistent) from background
+// being revealed (only the cur side has a valid solution).
+struct DenseFlow {
+    int w = 0, h = 0;
+    std::vector<float> u, v;
+    void Sample(float x, float y, float& ou, float& ov) const {
+        ou = BilinearSample(u, w, h, x, y);
+        ov = BilinearSample(v, w, h, x, y);
+    }
+};
+
+struct SideSolution {
+    float x = 0, y = 0;        // source position in that side's frame (px)
+    float residual = 0;        // |pos + k·F(pos) - target| after iteration (px)
+    float roundTrip = 0;       // |F(pos) + Fother(pos + F(pos))| (px)
+};
+
+// F: field on the side's own frame, Fother: field on the other frame,
+// k: (1-t) for the cur side, t for the prev side.
+inline SideSolution SolveSide(const DenseFlow& F, const DenseFlow& Fother,
+                              float tx, float ty, float k, int iters = 4) {
+    float px = tx, py = ty, u = 0, v = 0;
+    for (int i = 0; i < iters; ++i) {
+        F.Sample(px, py, u, v);
+        px = tx - k * u;
+        py = ty - k * v;
+    }
+    F.Sample(px, py, u, v);
+    SideSolution s;
+    s.x = px; s.y = py;
+    s.residual = std::hypot(px + k * u - tx, py + k * v - ty);
+    float u2 = 0, v2 = 0;
+    Fother.Sample(px + u, py + v, u2, v2);
+    s.roundTrip = std::hypot(u + u2, v + v2);
+    return s;
+}
+
+// Trust of one side. Strict ordering with wide gaps (tested):
+//   converged & round-trip consistent  (~1)
+//   >> converged but inconsistent       (kInconsistentFloor: content visible in
+//      this frame only — still the right answer where nothing better exists)
+//   >> not converged                    (no solution: e.g. prev side in revealed areas)
+constexpr float kInconsistentFloor = 1e-3f;
+inline float SideTrust(const SideSolution& s, float sigmaResidual, float sigmaRoundTrip) {
+    const float conv = std::exp(-(s.residual * s.residual) / (sigmaResidual * sigmaResidual));
+    const float vis  = std::exp(-(s.roundTrip * s.roundTrip) / (sigmaRoundTrip * sigmaRoundTrip));
+    return conv * (vis + kInconsistentFloor);
+}
+
+// Normalized blend weights (wPrev + wCur = 1).
+inline void OcclusionAwareWeights(const SideSolution& prev, const SideSolution& cur, float t,
+                                  float sigmaResidual, float sigmaRoundTrip,
+                                  float& wPrev, float& wCur) {
+    wPrev = (1.0f - t) * SideTrust(prev, sigmaResidual, sigmaRoundTrip);
+    wCur  = t * SideTrust(cur, sigmaResidual, sigmaRoundTrip);
+    float sum = wPrev + wCur;
+    if (sum < 1e-4f) { wPrev = 1.0f - t; wCur = t; sum = 1.0f; }   // nothing trusted: time blend
+    wPrev /= sum; wCur /= sum;
+}
+
+// Interpolates a single-channel image at time t (reference for warp_blend.hlsl).
+inline std::vector<float> InterpolateBidirectional(const std::vector<float>& prev, const std::vector<float>& cur,
+                                                   const DenseFlow& Fb, const DenseFlow& Ff,
+                                                   int w, int h, float t,
+                                                   float sigmaResidual = 0.5f, float sigmaRoundTrip = 2.0f) {
+    std::vector<float> out(size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const SideSolution c = SolveSide(Fb, Ff, float(x), float(y), 1.0f - t);
+            const SideSolution p = SolveSide(Ff, Fb, float(x), float(y), t);
+            float wp = 0, wc = 0;
+            OcclusionAwareWeights(p, c, t, sigmaResidual, sigmaRoundTrip, wp, wc);
+            out[size_t(y) * w + x] = wp * BilinearSample(prev, w, h, p.x, p.y)
+                                   + wc * BilinearSample(cur, w, h, c.x, c.y);
+        }
+    return out;
+}
+
+// The pre-Phase-2 scheme (single cur-anchored flow sampled at x, time weights
+// only) — kept as a baseline the tests must beat.
+inline std::vector<float> InterpolateNaive(const std::vector<float>& prev, const std::vector<float>& cur,
+                                           const DenseFlow& Fb, int w, int h, float t) {
+    std::vector<float> out(size_t(w) * h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float u = 0, v = 0;
+            Fb.Sample(float(x), float(y), u, v);
+            const float a = BilinearSample(prev, w, h, x + u * t, y + v * t);
+            const float b = BilinearSample(cur, w, h, x - u * (1 - t), y - v * (1 - t));
+            out[size_t(y) * w + x] = (1 - t) * a + t * b;
+        }
+    return out;
+}
+
 } // namespace fs::flow

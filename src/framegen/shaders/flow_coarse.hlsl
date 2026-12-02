@@ -13,8 +13,8 @@ cbuffer FgParams : register(b0)
     uint2 srcSize;
     uint2 dstSize;      // flow grid size
     float tParam;
-    float tau;
-    float kOcc;
+    float sigmaRes;
+    float sigmaRt;
     float flowClamp;
     int   searchR;
     int   refineR;
@@ -43,7 +43,9 @@ void main(uint3 dt : SV_DispatchThreadID)
 {
     if (dt.x >= dstSize.x || dt.y >= dstSize.y) return;
 
-    const int2 center = int2(dt.x, dt.y) * int(uint(gridStep) >> 2);   // cell center at quarter res
+    // Cell CENTRE (dt*step + step/2 in source px), at 1/4 resolution. The
+    // warp pass samples the field with texel centres = cell centres.
+    const int2 center = int2((int2(dt.xy) * gridStep + (gridStep >> 1)) >> 2);   // cell center at quarter res
 
     float best = 1e9;
     int2 bestD = int2(0, 0);

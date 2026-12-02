@@ -14,8 +14,8 @@ cbuffer FgParams : register(b0)
     uint2 srcSize;
     uint2 dstSize;      // flow grid size
     float tParam;
-    float tau;
-    float kOcc;
+    float sigmaRes;
+    float sigmaRt;
     float flowClamp;
     int   searchR;
     int   refineR;
@@ -44,7 +44,9 @@ void main(uint3 dt : SV_DispatchThreadID)
 {
     if (dt.x >= dstSize.x || dt.y >= dstSize.y) return;
 
-    const int2 center = int2(dt.x, dt.y) * int(uint(gridStep) >> 1);   // cell center at half res
+    // Cell CENTRE (dt*step + step/2 in source px), at 1/2 resolution. The
+    // warp pass samples the field with texel centres = cell centres.
+    const int2 center = int2((int2(dt.xy) * gridStep + (gridStep >> 1)) >> 1);   // cell center at half res
 
     // Prior from the coarse field (nearest cell; grid resolutions match here).
     const float2 priorL = texFlowA.Load(int3(dt.x, dt.y, 0)) * 0.5;   // source px -> half-res px

@@ -27,12 +27,13 @@ Status of each item lives in [PROGRESS.md](PROGRESS.md). The audit that started 
 Ordered by impact on image quality and latency.
 
 1. **Motion estimation quality**
-   - Bidirectional flow (prev→cur and cur→prev) with forward–backward consistency → occlusion mask
-   - Proper intermediate-time flow (splat/project flow to time t instead of sampling cur-anchored flow)
-   - Smoothness regularisation (median / edge-aware filtering of the flow field)
+   - [x] Bidirectional flow (prev→cur and cur→prev) with forward–backward consistency → occlusion
+   - [x] Proper intermediate-time positions (fixed-point solve per side instead of cur-anchored sampling)
+   - [x] Outlier removal (3×3 median); [ ] edge-aware smoothing guided by luma edges
    - Hierarchical search on a real 3–4 level pyramid; temporal flow prediction from the previous field
-2. **Occlusion, ghosting and disocclusion**: per-pixel side selection from the consistency
-   mask; fallback to the nearer real frame in uncertain regions; a ghosting metric in tests
+2. **Occlusion, ghosting and disocclusion**: [x] per-pixel side selection from convergence +
+   consistency (CPU reference reproduces ground truth on the moving-square test);
+   [ ] GPU golden-image test on WARP in CI; [ ] ghosting metric on real captured sequences
 3. **HUD / text preservation**: detect static, high-contrast UI regions (temporal stability +
    edge density) and keep them from the nearest real frame instead of warping them
 4. **NVIDIA Optical Flow SDK investigation** (RTX 40 has the OFA). The NVOFA SDK is a

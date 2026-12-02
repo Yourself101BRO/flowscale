@@ -8,8 +8,8 @@ cbuffer FgParams : register(b0)
     uint2 srcSize;
     uint2 dstSize;
     float tParam;
-    float tau;
-    float kOcc;
+    float sigmaRes;
+    float sigmaRt;
     float flowClamp;
     int   searchR;
     int   refineR;

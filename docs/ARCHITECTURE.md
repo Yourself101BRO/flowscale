@@ -44,16 +44,21 @@ Shipped scale passes: `nearest`, `bilinear`, `sharp_bilinear`, `lanczos3`, `fs1`
 `shaders\user\` and reloaded with Ctrl+Alt+F5 — see [SHADERS.md](SHADERS.md).
 
 ### 3. Frame generation — `src/framegen/`
-Flow-based interpolation, no ML required:
+Flow-based interpolation, no ML required. On every real frame:
 
-1. `rgba_to_y` — luma extraction, downsampled into a mip-like pyramid (1/4, 1/2).
-2. `flow_coarse` — 8×8-block SAD search at 1/4 resolution over a ±search-radius window.
-3. `flow_refine` — refine at 1/2 resolution, seeded by the upsampled coarse field;
-   parabola sub-pixel fit on the 3×3 SAD neighborhood.
-4. `warp_blend` — for each output pixel: sample the flow field bilinearly, warp the previous
-   and current real frames to sub-frame position `t`, weight each side by occlusion confidence
-   (luma disagreement, forward sample support), normalize, blend. Flow magnitude and blend
-   weights are clamped ("artifact suppression").
+1. `rgba_to_y` → `downsample2x` ×2 — luma pyramid (full, 1/2, 1/4).
+2. For **both directions** — backward (cur → prev, on cur cells) and forward (prev → cur, on
+   prev cells):
+   `flow_coarse` (SAD block search at 1/4 res, measured at cell centres) →
+   `flow_refine` (1/2 res, seeded, parabola sub-pixel) →
+   `flow_median` (3×3 component-wise median: removes isolated wrong vectors).
+3. `warp_blend` (per generated tick) — for each output pixel at time *t*, solve where its
+   content came from on each side by fixed-point iteration (`p + (1−t)·F_b(p) = x`,
+   `q + t·F_f(q) = x`), then weight each side by **convergence** (small residual) and
+   **forward/backward consistency** (the motion round-trips → content visible in both
+   frames). This is the occlusion reasoning: covering objects win over what they cover,
+   revealed background wins over a smeared copy of the object that left. The CPU reference
+   `fs::flow::InterpolateBidirectional` is unit-tested against exact ground truth.
 
 Quality presets map to grid step / pyramid depth / search radius:
 

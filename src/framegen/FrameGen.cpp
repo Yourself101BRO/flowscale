@@ -69,55 +69,52 @@ void FrameGen::ComputeYChain(YChain& y) {
     dispatchLuma(down2x_, y.halfSrv.Get(), y.quartUav, w_ / 4, h_ / 4);
 }
 
-void FrameGen::RecomputeFlow() {
+void FrameGen::EstimateFlow(YChain& from, YChain& to, Flow& out) {
     ID3D11DeviceContext* ctx = dev_->Ctx();
     ID3D11UnorderedAccessView* nullUav = nullptr;
     ID3D11ShaderResourceView* nullSrv[3] = {};
 
-    auto baseParams = [&](int searchR, int refineR) {
-        FgCb p{};
-        p.srcSize[0] = w_; p.srcSize[1] = h_;
-        p.dstSize[0] = gw_; p.dstSize[1] = gh_;
-        p.searchR = searchR; p.refineR = refineR; p.gridStep = gridStep_;
-        p.flowClamp = FlowClampPx();
-        return p;
-    };
+    FgCb p{};
+    p.srcSize[0] = w_; p.srcSize[1] = h_;
+    p.dstSize[0] = gw_; p.dstSize[1] = gh_;
+    p.searchR = coarseR_; p.refineR = refineR_; p.gridStep = gridStep_;
+    p.flowClamp = FlowClampPx();
+    UploadCb(ctx, cb_.Get(), p);
+    ctx->CSSetConstantBuffers(0, 1, cb_.GetAddressOf());
 
-    // Coarse: quart prev/cur -> flowA.
-    {
-        UploadCb(ctx, cb_.Get(), baseParams(coarseR_, refineR_));
-        ID3D11ShaderResourceView* srvs[3] = { a_.quartSrv.Get(), b_.quartSrv.Get(), nullptr };
-        ctx->CSSetConstantBuffers(0, 1, cb_.GetAddressOf());
-        ctx->CSSetShaderResources(0, 2, srvs);
-        ctx->CSSetUnorderedAccessViews(0, 1, flowAUav_.GetAddressOf(), nullptr);
-        ctx->CSSetShader(coarse_.Get(), nullptr, 0);
-        ctx->Dispatch((gw_ + 7) / 8, (gh_ + 7) / 8, 1);
-        ctx->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
-        ctx->CSSetShaderResources(0, 2, nullSrv);
-    }
-
-    // Refine: half prev/cur + flowA -> flowB.
-    if (useRefine_) {
-        UploadCb(ctx, cb_.Get(), baseParams(coarseR_, refineR_));
-        ID3D11ShaderResourceView* srvs[3] = { a_.halfSrv.Get(), b_.halfSrv.Get(), flowASrv_.Get() };
-        ctx->CSSetConstantBuffers(0, 1, cb_.GetAddressOf());
-        ctx->CSSetShaderResources(0, 3, srvs);
-        ctx->CSSetUnorderedAccessViews(0, 1, flowBUav_.GetAddressOf(), nullptr);
-        ctx->CSSetShader(refine_.Get(), nullptr, 0);
+    auto pass = [&](CShader& cs, ID3D11ShaderResourceView* s0, ID3D11ShaderResourceView* s1,
+                    ID3D11ShaderResourceView* s2, ID3D11UnorderedAccessView* dst) {
+        ID3D11ShaderResourceView* srvs[3] = { s0, s1, s2 };
+        const UINT n = s2 ? 3 : (s1 ? 2 : 1);
+        ctx->CSSetShaderResources(0, n, srvs);
+        ctx->CSSetUnorderedAccessViews(0, 1, &dst, nullptr);
+        ctx->CSSetShader(cs.Get(), nullptr, 0);
         ctx->Dispatch((gw_ + 7) / 8, (gh_ + 7) / 8, 1);
         ctx->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
         ctx->CSSetShaderResources(0, 3, nullSrv);
-    } else {
-        ctx->CopyResource(flowB_.Get(), flowA_.Get());
-    }
-    ctx->CSSetShader(nullptr, nullptr, 0);
+    };
+
+    // The shaders' "prev" input is where content comes FROM; the field lives on
+    // the cells of their "cur" input.
+    pass(coarse_, from.quartSrv.Get(), to.quartSrv.Get(), nullptr, flowA_.uav.Get());
+    if (useRefine_) pass(refine_, from.halfSrv.Get(), to.halfSrv.Get(), flowA_.srv.Get(), flowB_.uav.Get());
+    else            ctx->CopyResource(flowB_.tex.Get(), flowA_.tex.Get());
+    pass(median_, flowB_.srv.Get(), nullptr, nullptr, out.uav.Get());
+}
+
+void FrameGen::RecomputeFlow() {
+    EstimateFlow(a_, b_, bwd_);     // on cur cells, cur -> prev
+    EstimateFlow(b_, a_, fwd_);     // on prev cells, prev -> cur
+    dev_->Ctx()->CSSetShader(nullptr, nullptr, 0);
 }
 
 bool FrameGen::AllocFlow() {
     gw_ = std::max(1u, (w_ + gridStep_ - 1) / gridStep_);
     gh_ = std::max(1u, (h_ + gridStep_ - 1) / gridStep_);
-    auto mkFlow = [&](CPtr<ID3D11Texture2D>& tex, CPtr<ID3D11ShaderResourceView>& srv,
-                      CPtr<ID3D11UnorderedAccessView>& uav) {
+    auto mkFlow = [&](Flow& f) {
+        CPtr<ID3D11Texture2D>& tex = f.tex;
+        CPtr<ID3D11ShaderResourceView>& srv = f.srv;
+        CPtr<ID3D11UnorderedAccessView>& uav = f.uav;
         D3D11_TEXTURE2D_DESC td{};
         td.Width = gw_; td.Height = gh_; td.MipLevels = 1; td.ArraySize = 1;
         td.Format = DXGI_FORMAT_R16G16_FLOAT; td.SampleDesc.Count = 1;
@@ -126,7 +123,7 @@ bool FrameGen::AllocFlow() {
         if (FAILED(dev_->Dev()->CreateShaderResourceView(tex.Get(), nullptr, srv.ReleaseAndGetAddressOf()))) return false;
         return SUCCEEDED(dev_->Dev()->CreateUnorderedAccessView(tex.Get(), nullptr, uav.ReleaseAndGetAddressOf()));
     };
-    if (!mkFlow(flowA_, flowASrv_, flowAUav_) || !mkFlow(flowB_, flowBSrv_, flowBUav_)) {
+    if (!mkFlow(flowA_) || !mkFlow(flowB_) || !mkFlow(bwd_) || !mkFlow(fwd_)) {
         LOGE("FrameGen: flow texture allocation failed (%ux%u)", gw_, gh_);
         return false;
     }
@@ -147,6 +144,7 @@ bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFm
         if (!down2x_.Compile(dev.Dev(), dir + L"\\downsample2x.hlsl")) return false;
         if (!coarse_.Compile(dev.Dev(), dir + L"\\flow_coarse.hlsl")) return false;
         if (!refine_.Compile(dev.Dev(), dir + L"\\flow_refine.hlsl")) return false;
+        if (!median_.Compile(dev.Dev(), dir + L"\\flow_median.hlsl")) return false;
         if (!blend_.Compile(dev.Dev(), dir + L"\\warp_blend.hlsl"))   return false;
 
         cb_        = dev.CreateConstantBuffer(sizeof(FgCb));
@@ -182,8 +180,14 @@ bool FrameGen::ApplySettings(FgQuality q, float artifactSup) {
         coarseR_ = 16; refineR_ = 6; useRefine_ = true; gridStep_ = 8; break;
     }
     // Artifact suppression slider: stronger = smaller flow clamp + harder occlusion falloff.
-    clampFrac_ = 0.04f + 0.16f * (1.0f - std::clamp(artifactSup, 0.0f, 1.0f));
-    kOcc_ = 8.0f + 12.0f * std::clamp(artifactSup, 0.0f, 1.0f);
+    const float sup = std::clamp(artifactSup, 0.0f, 1.0f);
+    clampFrac_ = 0.04f + 0.16f * (1.0f - sup);
+    // Stronger suppression = stricter round-trip test (more pixels fall back to
+    // the side that is visible in both frames, or to the nearer real frame).
+    sigmaRt_ = 4.0f - 3.0f * sup;
+    // Grid flows are bilinear between cell centres: allow residuals that scale
+    // with the cell size (the CPU reference uses 0.5 px for exact dense flow).
+    sigmaRes_ = 0.5f + 0.05f * float(gridStep_);
     // Grid step changes the flow-field size: re-allocate (history must re-arm).
     if (dev_ && gridStep_ != allocStep_) return AllocFlow();
     return true;
@@ -206,34 +210,34 @@ ID3D11Texture2D* FrameGen::Generate(double t) {
     p.srcSize[0] = w_; p.srcSize[1] = h_;
     p.dstSize[0] = w_; p.dstSize[1] = h_;
     p.tParam = static_cast<float>(t);
-    p.tau = tau_;
-    p.kOcc = kOcc_;
+    p.sigmaRes = sigmaRes_;
+    p.sigmaRt = sigmaRt_;
+    p.gridStep = gridStep_;
     p.flowClamp = FlowClampPx();
     UploadCb(ctx, cb_.Get(), p);
 
-    ID3D11ShaderResourceView* srvs[5] = {
-        a_.rgbaSrv.Get(), b_.rgbaSrv.Get(), a_.fullSrv.Get(), b_.fullSrv.Get(), flowBSrv_.Get()
+    ID3D11ShaderResourceView* srvs[4] = {
+        a_.rgbaSrv.Get(), b_.rgbaSrv.Get(), bwd_.srv.Get(), fwd_.srv.Get()
     };
     ID3D11UnorderedAccessView* nullUav = nullptr;
     ID3D11SamplerState* sams[2] = { samPoint_.Get(), samLinear_.Get() };
 
     ctx->CSSetConstantBuffers(0, 1, cb_.GetAddressOf());
-    ctx->CSSetShaderResources(0, 5, srvs);
+    ctx->CSSetShaderResources(0, 4, srvs);
     ctx->CSSetSamplers(0, 2, sams);
     ctx->CSSetUnorderedAccessViews(0, 1, outUav_.GetAddressOf(), nullptr);
     ctx->CSSetShader(blend_.Get(), nullptr, 0);
     ctx->Dispatch((w_ + 7) / 8, (h_ + 7) / 8, 1);
     ctx->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
-    ID3D11ShaderResourceView* nullSrv[5] = {};
-    ctx->CSSetShaderResources(0, 5, nullSrv);
+    ID3D11ShaderResourceView* nullSrv[4] = {};
+    ctx->CSSetShaderResources(0, 4, nullSrv);
     ctx->CSSetShader(nullptr, nullptr, 0);
     return out_.Get();
 }
 
 void FrameGen::Shutdown() {
     a_ = {}; b_ = {};
-    flowA_.Reset(); flowB_.Reset(); flowASrv_.Reset(); flowBSrv_.Reset();
-    flowAUav_.Reset(); flowBUav_.Reset();
+    flowA_ = {}; flowB_ = {}; bwd_ = {}; fwd_ = {};
     out_.Reset(); outUav_.Reset(); cb_.Reset(); samPoint_.Reset(); samLinear_.Reset();
     dev_ = nullptr;
     w_ = h_ = gw_ = gh_ = 0;

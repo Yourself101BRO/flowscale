@@ -9,8 +9,8 @@ has not been run yet. Benchmarks are never estimated — only measured numbers g
 |---|---|---|
 | Portable unit tests (pacer, geometry, flow/sampler math) | ✅ pass (macOS, 2026-12-02) | `cmake --build` + `fs_math_tests` |
 | Windows TU syntax check, standard + neural (stub SDK + real ORT 1.24.4 headers) | ✅ pass (macOS, 2026-12-02) | `bash scripts/syntax-check.sh --neural` |
-| MSVC build on GitHub Actions (standard + neural) | PENDING | push branch → CI |
-| HLSL compiles with D3DCompile (cs_5_0) | PENDING | first app start on Windows (errors go to `%LOCALAPPDATA%\FlowScale\flowscale.log`) |
+| MSVC build on GitHub Actions (standard + neural) | ✅ pass (run 46926456454, commit 5db5c38) | CI: build, unit tests, smoke checks, packaging; artifacts FlowScale-win64 / FlowScale-win64-neural |
+| HLSL compiles (cs_5_0) | ✅ pass in CI with `fxc` (same compiler as runtime D3DCompile), runtime layout staged | CI shader step |
 | On-hardware smoke test (RTX 4070 laptop) | PENDING | checklist below |
 | Performance numbers | NONE YET | nothing measured — none published |
 
@@ -55,4 +55,28 @@ Record results (pass/fail + HUD numbers + log excerpt) in the session log below.
   systematic ghosting blend in `warp_blend.hlsl` (R8).
 - CI now compiles every shader with `fxc /T cs_5_0` before building.
 - Not done (blocked on hardware / CI): MSVC build, HLSL compile, smoke test, measurements.
-- Next: push branch for CI; run smoke test; then Phase 2 item 1 (bidirectional flow + occlusion).
+- CI round-trip: shader step caught a layout-only include issue in the user template (fixed by
+  staging the runtime layout); MSVC then compiled every TU; the only link error was a
+  pre-existing duplicate manifest (fixed with `/MANIFEST:NO`). Run 46926456454 is fully green.
+- Next: on-hardware smoke test (user); Phase 2 item 1 (bidirectional flow + occlusion) started.
+
+### 2026-12-02 — Phase 2, item 1: bidirectional flow + occlusion reasoning
+
+- CPU reference `fs::flow::InterpolateBidirectional` (FlowMath.h): per-side fixed-point solve,
+  convergence + forward/backward round-trip trust. Test scene: textured 16×16 square moving
+  8 px over textured background, exact flows. Measured MAE vs ground truth away from 1-px edge
+  bands (single-channel, values 0..1):
+
+  | t | bidirectional (new) | single-flow (old) |
+  |---|---|---|
+  | 0.25 | 0.0000 | 0.0095 |
+  | 0.50 | 0.0000 | 0.0112 |
+  | 0.75 | 0.0000 | 0.0047 |
+
+  (Synthetic, exact-flow test of the warp/occlusion logic only — not a measure of real-game
+  quality, which also depends on flow estimation.)
+- GPU: forward + backward flow per real frame (2× coarse/refine, + 3×3 median per field, median
+  network tested against `std::nth_element`), flow measured at cell centres (was top-left: a
+  half-cell offset), `warp_blend.hlsl` rewritten to mirror the reference.
+- Cost: flow estimation now runs twice per real frame. GPU ms is reported in the HUD
+  (`+ x ms flow`) — **not measured yet** on hardware.
