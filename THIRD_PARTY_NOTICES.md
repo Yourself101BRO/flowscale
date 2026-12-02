@@ -10,6 +10,7 @@ inspiration from, the following projects:
 | [nlohmann/json](https://github.com/nlohmann/json) | MIT | Profile & settings serialization |
 | [ONNX Runtime](https://onnxruntime.ai) 1.24.4, DirectML build *(optional, `FLOWSCALE_WITH_NEURAL=ON`; NuGet `Microsoft.ML.OnnxRuntime.DirectML`)* | MIT | Neural inference (experimental, not wired into the renderer yet) |
 | Microsoft DirectML 1.15.4 redistributable *(optional; NuGet `Microsoft.AI.DirectML`)* | Microsoft Software License Terms for DirectML (binary redistribution permitted under its conditions; full text in `licenses\DirectML-LICENSE.txt` of the neural build). Headers/samples: MIT | GPU execution provider for ONNX Runtime on any D3D12 GPU |
+| [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) `v1.0.2` — `ffx_a.h`, `ffx_fsr1.h`, vendored unmodified in `src/scaling/shaders/ffx/` | MIT (`LICENSE-AMD-FidelityFX-FSR.txt`, shipped with the shaders) | "AMD FSR 1 (EASU)" upscaler (`fsr_easu.hlsl`) |
 | Windows SDK / C++/WinRT | Microsoft license | Windows.Graphics.Capture, D3D11, D2D |
 
 ## Algorithm references (original reimplementations, no source copied)

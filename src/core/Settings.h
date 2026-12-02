@@ -5,7 +5,7 @@
 
 namespace fs {
 
-enum class ScaleAlgo { Nearest, Bilinear, SharpBilinear, Lanczos3, FS1, UserShader };
+enum class ScaleAlgo { Nearest, Bilinear, SharpBilinear, Lanczos3, FS1, FSR1, UserShader };
 // How the captured image is fitted to the monitor.
 enum class ScaleMode { Fit, Stretch, Integer, Custom };
 // Off; Fixed = `fgMultiplier` outputs per real frame; Adaptive = fill the display

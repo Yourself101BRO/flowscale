@@ -52,6 +52,7 @@ bool ScalerChain::Build(const Settings& s) {
     case ScaleAlgo::SharpBilinear: ok = scale_.Compile(d, root + L"\\sharp_bilinear.hlsl"); break;
     case ScaleAlgo::Lanczos3:      ok = scale_.Compile(d, root + L"\\lanczos3.hlsl"); break;
     case ScaleAlgo::FS1:           ok = scale_.Compile(d, root + L"\\fs1.hlsl"); break;
+    case ScaleAlgo::FSR1:          ok = scale_.Compile(d, root + L"\\fsr_easu.hlsl"); break;
     case ScaleAlgo::UserShader: {
         // Only plain file names inside shaders\user are accepted.
         const std::wstring& n = s.userShaderName;

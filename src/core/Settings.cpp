@@ -6,7 +6,8 @@ namespace fs {
 
 using json = nlohmann::json;
 
-static const wchar_t* kAlgoNames[]  = { L"Nearest", L"Bilinear", L"Sharp Bilinear", L"Lanczos 3", L"FS1 (Edge-adaptive)", L"User shader" };
+static const wchar_t* kAlgoNames[]  = { L"Nearest", L"Bilinear", L"Sharp Bilinear", L"Lanczos 3", L"FS1 (Edge-adaptive)",
+                                        L"AMD FSR 1 (EASU)", L"User shader" };
 static const wchar_t* kModeNames[]  = { L"Fit (keep aspect)", L"Stretch", L"Integer", L"Custom factor" };
 static const wchar_t* kQualNames[]  = { L"Performance", L"Balanced", L"Quality" };
 // Frame-generation choices: index -> (mode, multiplier).
@@ -21,7 +22,7 @@ static const FgChoiceDef kFgChoices[] = {
 
 std::string Settings::ToJson() const {
     json j;
-    j["version"]      = 2;
+    j["version"]      = 3;
     j["algo"]         = static_cast<int>(algo);
     j["scaleMode"]    = static_cast<int>(scaleMode);
     j["scale"]        = scaleFactor;
@@ -50,7 +51,13 @@ void Settings::FromJson(const std::string& text) {
     if (j.is_discarded() || !j.is_object()) return;
     auto get = [&](const char* k) { return j.contains(k) ? j.at(k) : json(); };
 
-    if (auto v = get("algo");    v.is_number_integer()) algo       = static_cast<ScaleAlgo>(std::clamp(v.get<int>(), 0, 5));
+    // v3 inserted FSR1 at index 5: in older files 5 meant "User shader".
+    const int ver = (j.contains("version") && j.at("version").is_number_integer()) ? j.at("version").get<int>() : 1;
+    if (auto v = get("algo");    v.is_number_integer()) {
+        int a = v.get<int>();
+        if (ver < 3 && a == 5) a = int(ScaleAlgo::UserShader);
+        algo = static_cast<ScaleAlgo>(std::clamp(a, 0, int(ScaleAlgo::UserShader)));
+    }
     if (auto v = get("scale");   v.is_number())         scaleFactor = std::clamp(v.get<float>(), 0.25f, 6.0f);
     if (auto v = get("scaleMode"); v.is_number_integer()) scaleMode = static_cast<ScaleMode>(std::clamp(v.get<int>(), 0, 3));
     if (auto v = get("fg");      v.is_number_integer()) fgMode     = static_cast<FgMode>(std::clamp(v.get<int>(), 0, 2));

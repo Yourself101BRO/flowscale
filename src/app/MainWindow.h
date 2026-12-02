@@ -97,7 +97,7 @@ private:
     enum { IDC_TARGET = 101, IDC_ALGO, IDC_FGMODE, IDC_QUAL, IDC_FPS_CAP, IDC_SCALEMODE, IDC_MONITOR };
     std::vector<MonitorInfo> monitors_;                  // [i] = combo row i+1 (row 0 = follow game)
     void    RefreshMonitorList();
-    static constexpr int kBuiltinAlgos = 5;              // Nearest..FS1; user shaders follow
+    static constexpr int kBuiltinAlgos = 6;              // Nearest..FSR1; user shaders follow
     std::vector<std::wstring> userShaders_;
     std::wstring hotkeyWarning_;
     std::vector<TargetWindow> targets_;

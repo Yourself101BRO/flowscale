@@ -239,12 +239,29 @@ static void TestScalers(Device& dev) {
     // Every algorithm (with both sharpeners on) must preserve a constant image.
     const Img flat(40, 30, 0.5f);
     const ScaleAlgo algos[] = { ScaleAlgo::Nearest, ScaleAlgo::Bilinear, ScaleAlgo::SharpBilinear,
-                                ScaleAlgo::Lanczos3, ScaleAlgo::FS1 };
+                                ScaleAlgo::Lanczos3, ScaleAlgo::FS1, ScaleAlgo::FSR1 };
     for (ScaleAlgo a : algos) {
         const Img out = RunScaler(dev, flat, a, 100, 75, 0.8f, 0.8f);
         double mae, mx; Diff(out, Img(100, 75, Q8(0.5f)), All, &mae, &mx);
         printf("  constant preserved    %-20ls max %.5f\n", Settings::AlgoName(a), mx);
         CHECK_MSG(mx <= 1.5 / 255.0, "%ls max %.5f", Settings::AlgoName(a), mx);
+    }
+    {   // Every upscaler must stay close to the exact continuous result on a smooth
+        // gradient (catches broken coordinate conventions: shifts, flips, scale errors).
+        Img grad(48, 32);
+        for (int y = 0; y < 32; ++y) for (int x = 0; x < 48; ++x) {
+            grad.at(x, y)[0] = (x + 0.5f) / 48.f; grad.at(x, y)[1] = (y + 0.5f) / 32.f; grad.at(x, y)[2] = 0.5f;
+        }
+        Img truth(144, 96);
+        for (int y = 0; y < 96; ++y) for (int x = 0; x < 144; ++x) {
+            truth.at(x, y)[0] = Q8((x + 0.5f) / 144.f); truth.at(x, y)[1] = Q8((y + 0.5f) / 96.f); truth.at(x, y)[2] = Q8(0.5f);
+        }
+        auto interior = [](int x, int y) { return x >= 6 && y >= 6 && x < 138 && y < 90; };
+        for (ScaleAlgo a : { ScaleAlgo::Bilinear, ScaleAlgo::Lanczos3, ScaleAlgo::FS1, ScaleAlgo::FSR1 }) {
+            double mae, mx; Diff(RunScaler(dev, grad, a, 144, 96), truth, interior, &mae, &mx);
+            printf("  gradient 3x           %-20ls MAE %.4f max %.4f\n", Settings::AlgoName(a), mae, mx);
+            CHECK_MSG(mx < 6.0 / 255.0, "%ls max %.4f", Settings::AlgoName(a), mx);
+        }
     }
     {   // RCAS on a hard (upscaled) edge: changes the image, never clips, and
         // keeps its edge overshoot (acutance) small.
