@@ -1,80 +1,111 @@
 #include "capture/DDACapture.h"
 #include "util/Log.h"
+#include "util/Timer.h"
+#include <dxgi1_5.h>
 
 namespace fs {
 
 bool DDACapture::Start(Device& dev, HWND hwnd) {
+    dev_ = &dev;
+    failed_ = false;
     HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
     if (!mon) { LOGE("DDA: no monitor for target"); return false; }
 
-    // Find the adapter output that owns the target monitor.
-    CPtr<IDXGIOutput> found;
-    CPtr<IDXGIAdapter1> adapter = dev.Adapter();
+    // Desktop Duplication only works for outputs of the adapter that owns the
+    // device. On hybrid laptops the panel may hang off the iGPU: the factory
+    // then falls back to WGC monitor capture.
+    CPtr<IDXGIAdapter1> adapter(dev.Adapter());
     for (UINT i = 0; ; ++i) {
         CPtr<IDXGIOutput> out;
         if (adapter->EnumOutputs(i, out.GetAddressOf()) == DXGI_ERROR_NOT_FOUND) break;
         DXGI_OUTPUT_DESC d{};
-        if (SUCCEEDED(out->GetDesc(&d)) && d.Monitor == mon) { found = std::move(out); break; }
+        if (SUCCEEDED(out->GetDesc(&d)) && d.Monitor == mon) { out.As(&output_); break; }
     }
-    if (!found) { LOGE("DDA: target monitor not on the FlowScale adapter"); return false; }
+    if (!output_) { LOGW("DDA: target monitor is not on the FlowScale adapter"); return false; }
+    return Duplicate();
+}
 
-    CPtr<IDXGIOutput1> out1;
-    ThrowIfFailed(found->QueryInterface(IID_PPV_ARGS(out1.GetAddressOf())), "QI IDXGIOutput1");
-
+bool DDACapture::Duplicate() {
     dup_.Reset();
-    ThrowIfFailed(out1->DuplicateOutput(dev.Dev(), dup_.GetAddressOf()), "DuplicateOutput");
-
+    // DuplicateOutput1 (Win10 1703+) lets us request BGRA8 even on HDR/FP16
+    // desktops; the OS converts. Plain DuplicateOutput fails on FP16 desktops.
+    CPtr<IDXGIOutput5> out5;
+    HRESULT hr = E_NOINTERFACE;
+    if (SUCCEEDED(output_.As(&out5))) {
+        const DXGI_FORMAT fmts[] = { DXGI_FORMAT_B8G8R8A8_UNORM };
+        hr = out5->DuplicateOutput1(dev_->Dev(), 0, 1, fmts, dup_.GetAddressOf());
+    }
+    if (FAILED(hr)) hr = output_->DuplicateOutput(dev_->Dev(), dup_.GetAddressOf());
+    if (FAILED(hr)) {
+        LOGW("DDA: DuplicateOutput failed 0x%08lX", (unsigned long)hr);
+        return false;
+    }
     DXGI_OUTDUPL_DESC dd{};
     dup_->GetDesc(&dd);
     width_ = dd.ModeDesc.Width; height_ = dd.ModeDesc.Height;
-
-    // Scratch texture used when the engine has no staging destination (kept for
-    // completeness; the engine always passes its history texture as `out`).
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = width_; td.Height = height_;
-    td.MipLevels = 1; td.ArraySize = 1;
-    td.Format = dd.ModeDesc.Format;
-    td.SampleDesc.Count = 1;
-    td.Usage = D3D11_USAGE_DEFAULT;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    ThrowIfFailed(dev.Dev()->CreateTexture2D(&td, nullptr, staged_.GetAddressOf()), "DDA staged tex");
-
-    ctx_ = dev.Ctx();   // borrowed; PollFrame runs on the present thread that owns it
-    haveFrame_ = false;
-    LOGI("DDA capturing monitor %ux%u", width_, height_);
+    format_ = dd.ModeDesc.Format == DXGI_FORMAT_UNKNOWN ? DXGI_FORMAT_B8G8R8A8_UNORM : dd.ModeDesc.Format;
+    if (dd.Rotation != DXGI_MODE_ROTATION_IDENTITY && dd.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED)
+        LOGW("DDA: rotated output (%d) is captured unrotated", int(dd.Rotation));
+    lostSince_ = 0.0;
+    LOGI("DDA capturing monitor %ux%u fmt %d", width_, height_, int(format_));
     return true;
 }
 
-bool DDACapture::PollFrame(ID3D11Texture2D* out) {
-    if (!dup_ || !ctx_) return false;
+bool DDACapture::AcquireLatest(ID3D11DeviceContext* ctx, ID3D11Texture2D* dst, double* arrival) {
+    if (failed_) return false;
+    if (!dup_) {
+        // Access lost (mode change, UAC desktop, fullscreen switch): retry ~every 250 ms,
+        // give up after 10 s.
+        const double now = Timer::Now();
+        if (lostSince_ == 0.0) lostSince_ = now;
+        static thread_local double lastTry = 0.0;
+        if (now - lastTry < 0.25) return false;
+        lastTry = now;
+        if (!Duplicate()) {
+            if (now - lostSince_ > 10.0) { LOGE("DDA: could not recover duplication"); failed_ = true; }
+            return false;
+        }
+    }
 
     DXGI_OUTDUPL_FRAME_INFO info{};
     CPtr<IDXGIResource> res;
     HRESULT hr = dup_->AcquireNextFrame(0, &info, res.GetAddressOf());
-    if (hr == DXGI_ERROR_WAIT_TIMEOUT) return haveFrame_ && false;  // nothing new
-    if (hr == DXGI_ERROR_ACCESS_LOST) {        // mode change / fullscreen transition
-        LOGW("DDA access lost; engine will restart capture");
+    if (hr == DXGI_ERROR_WAIT_TIMEOUT) return false;           // nothing new
+    if (hr == DXGI_ERROR_ACCESS_LOST || hr == DXGI_ERROR_INVALID_CALL) {
+        LOGW("DDA access lost (0x%08lX); re-duplicating", (unsigned long)hr);
         dup_.Reset();
         return false;
     }
-    ThrowIfFailed(hr, "AcquireNextFrame");
+    if (FAILED(hr)) { LOGW("AcquireNextFrame 0x%08lX", (unsigned long)hr); return false; }
 
-    if (info.LastPresentTime.QuadPart != 0 || info.AccumulatedFrames > 0) {
+    bool got = false;
+    // LastPresentTime == 0 means only the pointer moved: no new image.
+    if (info.LastPresentTime.QuadPart != 0) {
         CPtr<ID3D11Texture2D> desktop;
-        if (SUCCEEDED(res->QueryInterface(IID_PPV_ARGS(desktop.GetAddressOf())))) {
-            ctx_->CopyResource(out ? out : staged_.Get(), desktop.Get());
-            haveFrame_ = true;
+        if (SUCCEEDED(res.As(&desktop)) && dst) {
+            D3D11_TEXTURE2D_DESC sd{}, dd{};
+            desktop->GetDesc(&sd);
+            dst->GetDesc(&dd);
+            if (sd.Width == dd.Width && sd.Height == dd.Height && sd.Format == dd.Format) {
+                ctx->CopyResource(dst, desktop.Get());
+                got = true;
+            } else {
+                width_ = sd.Width; height_ = sd.Height; format_ = sd.Format;   // engine re-allocates
+            }
         }
+        LARGE_INTEGER f; QueryPerformanceFrequency(&f);
+        const double t = double(info.LastPresentTime.QuadPart) / double(f.QuadPart);
+        const double now = Timer::Now();
+        *arrival = (t > 0.0 && t <= now && now - t < 0.25) ? t : now;
     }
-    ThrowIfFailed(dup_->ReleaseFrame(), "ReleaseFrame");
-    return haveFrame_;
+    dup_->ReleaseFrame();
+    return got;
 }
 
 void DDACapture::Stop() {
-    dup_.Reset();
-    staged_.Reset();
-    ctx_ = nullptr;
-    haveFrame_ = false;
+    if (dup_) dup_.Reset();
+    output_.Reset();
+    dev_ = nullptr;
 }
 
 } // namespace fs

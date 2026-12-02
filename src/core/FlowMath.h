@@ -49,15 +49,15 @@ inline float ParabolaSubPixel(float s1, float s0, float s2) {
 }
 
 // --------------------------------------------------------------- lanczos-3 --
-// Normalized 2-lobe Lanczos kernel (matches lanczos3.hlsl). Weights over a 6x6
-// support sum to 1 by construction of the normalization pass.
-inline float Lanczos2(float x) {
+// Lanczos-3 kernel (matches lanczos3.hlsl): sinc(x) * sinc(x/3), |x| < 3.
+// The shader normalizes by the sum of the 6 tap weights.
+inline float Lanczos3(float x) {
     x = std::fabs(x);
     constexpr float PI = 3.14159265358979f;
     if (x < 1e-5f) return 1.0f;
-    if (x >= 2.0f) return 0.0f;
+    if (x >= 3.0f) return 0.0f;
     const float px = PI * x;
-    return 2.0f * std::sin(px) * std::sin(px / 2.0f) / (px * px);
+    return 3.0f * std::sin(px) * std::sin(px / 3.0f) / (px * px);
 }
 
 // -------------------------------------------------------------- occlusion ----

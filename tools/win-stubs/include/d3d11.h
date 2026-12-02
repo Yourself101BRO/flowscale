@@ -117,9 +117,23 @@ struct ID3D11PixelShader : ID3D11DeviceChild {};
 struct ID3D11InputLayout : ID3D11DeviceChild {};
 struct ID3D11ClassLinkage : ID3D11DeviceChild {};
 struct ID3D11BlendState : ID3D11DeviceChild {};
-struct ID3D11Query : ID3D11DeviceChild {};
+struct ID3D11Asynchronous : ID3D11DeviceChild {};
+struct ID3D11Query : ID3D11Asynchronous {};
+typedef enum D3D11_QUERY { D3D11_QUERY_EVENT = 0, D3D11_QUERY_TIMESTAMP = 2, D3D11_QUERY_TIMESTAMP_DISJOINT = 3 } D3D11_QUERY;
+typedef struct D3D11_QUERY_DESC { D3D11_QUERY Query; UINT MiscFlags; } D3D11_QUERY_DESC;
+typedef struct D3D11_QUERY_DATA_TIMESTAMP_DISJOINT { UINT64 Frequency; BOOL Disjoint; } D3D11_QUERY_DATA_TIMESTAMP_DISJOINT;
+enum : UINT { D3D11_ASYNC_GETDATA_DONOTFLUSH = 0x1 };
+enum : UINT { D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW = 0x40000000 };
+typedef struct D3D11_BOX { UINT left, top, front, right, bottom, back; } D3D11_BOX;
+struct D3D11_RENDER_TARGET_VIEW_DESC;
 
 struct ID3D11DeviceContext : ID3D11DeviceChild {
+    virtual void Begin(ID3D11Asynchronous*) {}
+    virtual void End(ID3D11Asynchronous*) {}
+    virtual HRESULT GetData(ID3D11Asynchronous*, void*, UINT, UINT) { return E_NOTIMPL; }
+    virtual void ClearRenderTargetView(ID3D11RenderTargetView*, const FLOAT[4]) {}
+    virtual void CopySubresourceRegion(ID3D11Resource*, UINT, UINT, UINT, UINT, ID3D11Resource*, UINT, const D3D11_BOX*) {}
+    virtual void Flush() {}
     virtual void CopyResource(ID3D11Resource* pDst, ID3D11Resource* pSrc) { (void)pDst; (void)pSrc; }
     virtual HRESULT Map(ID3D11Resource* pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
                         D3D11_MAPPED_SUBRESOURCE* pMappedResource) {
@@ -172,6 +186,10 @@ struct ID3D11Device : IUnknown {
         (void)pShaderBytecode; (void)BytecodeLength; (void)pClassLinkage; (void)ppComputeShader; return E_NOTIMPL;
     }
     virtual void GetImmediateContext(ID3D11DeviceContext** ppImmediateContext) { (void)ppImmediateContext; }
+    virtual HRESULT CreateQuery(const D3D11_QUERY_DESC*, ID3D11Query**) { return E_NOTIMPL; }
+    virtual HRESULT CreateRenderTargetView(ID3D11Resource*, const D3D11_RENDER_TARGET_VIEW_DESC*, ID3D11RenderTargetView**) { return E_NOTIMPL; }
+    virtual HRESULT CheckFormatSupport(DXGI_FORMAT, UINT*) { return E_NOTIMPL; }
+    virtual HRESULT GetDeviceRemovedReason() { return S_OK; }
 };
 
 inline HRESULT D3D11CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software,
@@ -191,3 +209,5 @@ FS_UUID(ID3D11SamplerState,           0xda6fea51, 0x564c, 0x4487, 0xa1,0x4b,0x5e
 FS_UUID(ID3D11ShaderResourceView,     0x6fbdc329, 0xd4f4, 0x41ca, 0x91,0x8e,0xef,0x0a,0x13,0x4c,0x8c,0x98)
 FS_UUID(ID3D11UnorderedAccessView,    0x2844d9b3, 0x5fc9, 0x4ed3, 0xbf,0x5d,0xfe,0x92,0x0a,0x64,0x5c,0x8c)
 FS_UUID(ID3D11ComputeShader,          0x4f5b196e, 0xc2bd, 0x495e, 0xbd,0x1d,0xef,0x87,0xf6,0x3c,0x49,0x02)
+FS_UUID(ID3D11Query,                  0xd6c00747, 0x87b7, 0x425e, 0xb8,0x4d,0x44,0xd1,0x08,0x56,0x0a,0xfd)
+FS_UUID(ID3D11RenderTargetView,       0xdfdba067, 0x0b8d, 0x4865, 0x87,0x5b,0xd7,0xb4,0x51,0x6c,0xc1,0x64)

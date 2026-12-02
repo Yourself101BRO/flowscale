@@ -25,6 +25,7 @@ set(FS_APP_SRC
     src/gfx/Hud.cpp
     src/capture/WGCCapture.cpp
     src/capture/DDACapture.cpp
+    src/capture/CaptureFactory.cpp
     src/scaling/ScalerChain.cpp
     src/framegen/FrameGen.cpp
 )
@@ -62,8 +63,9 @@ if (WIN32)
             endif()
             message(STATUS "Neural engine: using onnxruntime CMake package")
         else()
-            # Route B (recommended, what CI uses): the official prebuilt release zip.
-            #   scripts\fetch-onnxruntime.ps1  ->  _deps\onnxruntime-win-x64-<ver>\
+            # Route B (recommended, what CI uses): the official NuGet packages
+            # Microsoft.ML.OnnxRuntime.DirectML + Microsoft.AI.DirectML, unpacked by
+            #   scripts\fetch-onnxruntime.ps1  ->  _deps\onnxruntime-dml-<ver>\{include,lib}
             # then configure with -DONNXRUNTIME_ROOT_DIR=<that directory>
             set(ONNXRUNTIME_ROOT_DIR "" CACHE PATH
                 "Prebuilt onnxruntime-win-x64 directory containing include/ and lib/")
@@ -75,13 +77,23 @@ if (WIN32)
             target_link_libraries(FlowScale PRIVATE "${ONNXRUNTIME_LIBRARY}")
             # Ship the runtime DLLs next to the exe so the zip is self-contained.
             get_filename_component(_ort_bin_dir "${ONNXRUNTIME_LIBRARY}" DIRECTORY)
-            foreach(_ort_dll onnxruntime.dll onnxruntime_providers_shared.dll)
+            foreach(_ort_dll onnxruntime.dll onnxruntime_providers_shared.dll DirectML.dll)
                 if (EXISTS "${_ort_bin_dir}/${_ort_dll}")
                     add_custom_command(TARGET FlowScale POST_BUILD
                         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                                 "${_ort_bin_dir}/${_ort_dll}" $<TARGET_FILE_DIR:FlowScale>)
                 endif()
             endforeach()
+            # Redistribution terms travel with the binaries (licenses\ next to the exe).
+            foreach(_lic LICENSE-onnxruntime.txt DirectML-LICENSE.txt DirectML-LICENSE-CODE.txt)
+                if (EXISTS "${ONNXRUNTIME_ROOT_DIR}/${_lic}")
+                    add_custom_command(TARGET FlowScale POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:FlowScale>/licenses
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                                "${ONNXRUNTIME_ROOT_DIR}/${_lic}" $<TARGET_FILE_DIR:FlowScale>/licenses)
+                endif()
+            endforeach()
+            unset(_lic)
             unset(_ort_bin_dir)
             unset(_ort_dll)
             message(STATUS "Neural engine: using prebuilt onnxruntime from ${ONNXRUNTIME_ROOT_DIR}")

@@ -28,7 +28,7 @@ private:
     struct Geo {
         RECT scaleBtn{}, refresh{}, plus{}, minus{}, shaders{};
         RECT slScale{}, slCas{}, slRcas{}, slArt{};      // slider track rects
-        RECT swHud{}, swPred{}, swHdr{};                 // switch rects
+        RECT swHud{}, swPred{}, swVrr{};                 // switch rects
         std::vector<RECT> profileRows;                   // [0] = "Default"
     } geo_;
 
@@ -36,7 +36,7 @@ private:
     enum {
         HIT_NONE = 0, HIT_SCALE, HIT_REFRESH, HIT_PLUS, HIT_MINUS, HIT_SHADERS,
         HIT_SL_SCALE, HIT_SL_CAS, HIT_SL_RCAS, HIT_SL_ART,
-        HIT_SW_HUD, HIT_SW_PRED, HIT_SW_HDR,
+        HIT_SW_HUD, HIT_SW_PRED, HIT_SW_VRR,
         HIT_PROFILE = 100,                               // + row index
     };
 
@@ -46,7 +46,7 @@ private:
     void    RTPaint();
     void    PaintSidebar();
     void    PaintMain();
-    CPtr<ID2D1SolidColorBrush> Brush(unsigned rgb, float a = 1.0f);
+    ID2D1SolidColorBrush* Brush(unsigned rgb, float a = 1.0f);  // cached; cache owns the ref
     void    FillRound(const RECT& r, float rad, unsigned rgb, float a = 1.0f);
     void    Txt(const RECT& r, const wchar_t* s, IDWriteTextFormat* f, unsigned rgb, float a = 1.0f);
     void    DrawSlider(const RECT& track, float t, bool hot);
@@ -78,6 +78,9 @@ private:
     float   SliderT(const RECT& track, int x) const;     // 0..1 from x
     void    SetSliderFromX(int hit, int x);
     void    OpenShaderFolder();
+    void    RefreshUserShaders();                        // algo combo: builtins + shaders\user\*.hlsl
+    void    AutoMatchProfile();                          // select the profile matching the target
+    void    OnEngineExited();
 
     static constexpr wchar_t kClass[] = L"FlowScaleMainWnd";
     // Logical (96 dpi) design size of the client area.
@@ -91,7 +94,10 @@ private:
     float Dpf(float v) const { return v * float(dpi_) / 96.f; }
 
     // ---- native controls ----
-    enum { IDC_TARGET = 101, IDC_ALGO, IDC_FGMODE, IDC_QUAL, IDC_FPS_CAP };
+    enum { IDC_TARGET = 101, IDC_ALGO, IDC_FGMODE, IDC_QUAL, IDC_FPS_CAP, IDC_SCALEMODE };
+    static constexpr int kBuiltinAlgos = 5;              // Nearest..FS1; user shaders follow
+    std::vector<std::wstring> userShaders_;
+    std::wstring hotkeyWarning_;
     std::vector<TargetWindow> targets_;
     ProfileStore profiles_;
     std::vector<std::wstring> profileNames_;             // [0] = L"Default"

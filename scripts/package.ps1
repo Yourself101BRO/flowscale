@@ -21,6 +21,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 Copy-Item $exe $stage\
 if (Test-Path (Join-Path $BuildDir "shaders")) { Copy-Item -Recurse (Join-Path $BuildDir "shaders") $stage\shaders }
 if (Test-Path (Join-Path $BuildDir "models"))  { Copy-Item -Recurse (Join-Path $BuildDir "models")  $stage\models  }
+if (Test-Path (Join-Path $BuildDir "licenses")) { Copy-Item -Recurse (Join-Path $BuildDir "licenses") $stage\licenses }
 
 # Any runtime DLLs the build dropped next to the exe (onnxruntime.dll, ...) or
 # that vcpkg deployed to vcpkg_installed\<triplet>\bin.

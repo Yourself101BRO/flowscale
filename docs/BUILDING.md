@@ -34,19 +34,21 @@ Output: `build\Release\FlowScale.exe` with `shaders\` copied next to it.
 
 Two ways to provide ONNX Runtime — **the prebuilt route is what CI uses**:
 
-### Route A (recommended): official prebuilt binaries
+### Route A (recommended): official NuGet packages (DirectML build)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\fetch-onnxruntime.ps1   # downloads + SHA-256 verifies ONNX Runtime into _deps\
+powershell -ExecutionPolicy Bypass -File scripts\fetch-onnxruntime.ps1   # downloads + SHA-256 verifies ORT (DirectML) + DirectML into _deps\
 cmake -B build -G "Visual Studio 17 2022" -A x64 `
     -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
     -DFLOWSCALE_WITH_NEURAL=ON `
-    -DONNXRUNTIME_ROOT_DIR="$PWD\_deps\onnxruntime-win-x64-1.30.1"
+    -DONNXRUNTIME_ROOT_DIR="$PWD\_deps\onnxruntime-dml-1.24.4"
 cmake --build build --config Release
 ```
 
-`fetch-onnxruntime.ps1` pins version **1.30.1** (edit `-Version` to bump; add its SHA-256 to
-the script's table). The runtime `onnxruntime.dll` / `onnxruntime_providers_shared.dll` are
+`fetch-onnxruntime.ps1` pins `Microsoft.ML.OnnxRuntime.DirectML` **1.24.4** (the last DirectML
+build published) and its dependency `Microsoft.AI.DirectML` **1.15.4**, both SHA-256 verified.
+ONNX Runtime's GitHub release assets were withdrawn in November 2026, so NuGet is the source.
+`onnxruntime.dll`, `onnxruntime_providers_shared.dll`, `DirectML.dll` and their licences are
 copied next to the exe automatically.
 
 ### Route B: the vcpkg port (built from source — slow)
@@ -55,10 +57,9 @@ copied next to the exe automatically.
 abseil, onnx …) from source; expect a multi-hour build. CMake picks it up automatically via
 `find_package` when `-DFLOWSCALE_WITH_NEURAL=ON` is set without `ONNXRUNTIME_ROOT_DIR`.
 
-This enables the `bin/models/*.onnx` integration. For GPU execution install the
-[DirectML execution provider](https://learn.microsoft.com/en-us/windows/ai/directml/):
-drop `DirectML.dll` + `onnxruntime_providers_directml.dll` next to `FlowScale.exe`; the engine
-detects them at runtime and falls back to CPU EP otherwise. Model training happens on any
+The DirectML execution provider is part of that `onnxruntime.dll`; the engine finds it at
+runtime and falls back to the CPU EP with the plain CPU package. Note: the neural engine is
+experimental and **not connected to the renderer yet** (docs/AUDIT.md F5). Model training happens on any
 machine with PyTorch — see [NEURAL_ENGINE.md](NEURAL_ENGINE.md).
 
 ## Run the pure-math tests anywhere (even Linux/macOS)

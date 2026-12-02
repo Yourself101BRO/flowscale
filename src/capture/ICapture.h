@@ -1,7 +1,15 @@
 // FlowScale — capture backend interface.
+//
+// Every backend hands frames to the present thread the same way:
+//   * FrameEvent() (optional) is signaled when a new frame may be available, so
+//     the present thread can sleep instead of polling;
+//   * AcquireLatest() copies the newest unseen frame into an engine-owned
+//     texture of exactly Width() x Height() x Format() on the present thread's
+//     context, and reports its capture timestamp (Timer::Now() epoch, seconds).
+// When the source size changes, Width()/Height() change first; the engine
+// re-allocates its textures and frames of the old size are dropped.
 #pragma once
 #include <memory>
-#include <functional>
 #include "gfx/Device.h"
 #include "util/Common.h"
 
@@ -11,29 +19,30 @@ class ICapture {
 public:
     virtual ~ICapture() = default;
 
-    // Starts capturing `hwnd` (a window for WGC, or its monitor for DDA).
     virtual bool Start(Device& dev, HWND hwnd) = 0;
     virtual void Stop() = 0;
 
-    // True when this backend captures a whole monitor (DDA) rather than a window (WGC).
+    // True when this backend captures a whole monitor rather than one window.
     virtual bool IsMonitor() const = 0;
 
-    // DDA backends poll: copy the latest desktop frame into `out` (engine-owned texture)
-    // and return true when a new frame was acquired this tick. WGC ignores this.
-    virtual bool PollFrame(ID3D11Texture2D* out) { UNREFERENCED_PARAMETER(out); return false; }
+    virtual uint32_t    Width()  const = 0;
+    virtual uint32_t    Height() const = 0;
+    virtual DXGI_FORMAT Format() const = 0;
 
-    // WGC backends push: called on a threadpool thread; implementations must not
-    // make D3D11 calls here — only store the surface + timestamp.
-    std::function<void(ID3D11Texture2D* surface, double arrivalTime)> onFrame;
+    // Auto-reset event signaled on frame arrival; null for polled backends.
+    virtual HANDLE FrameEvent() const { return nullptr; }
 
-    // Reported source size (may change on window resize; engine re-inits when needed).
-    virtual uint32_t Width()  const = 0;
-    virtual uint32_t Height() const = 0;
+    // Present thread only. Returns true when a new frame was copied into `dst`.
+    virtual bool AcquireLatest(ID3D11DeviceContext* ctx, ID3D11Texture2D* dst, double* arrival) = 0;
+
+    // The capture target is gone (window closed) or the backend failed for good.
+    virtual bool Closed() const { return false; }
 };
 
-// Picks the best backend for hwnd: WGC when available and window != desktop;
-// DDA for monitor targets or systems without WGC.
 bool WgcAvailable();
+// Picks the best backend for hwnd: WGC per-window capture for windows; for
+// desktop targets Desktop Duplication, falling back to WGC monitor capture when
+// the monitor is driven by a different GPU than FlowScale's (hybrid laptops).
 std::unique_ptr<ICapture> CreateCapture(Device& dev, HWND hwnd);
 
 } // namespace fs

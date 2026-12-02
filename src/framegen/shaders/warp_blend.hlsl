@@ -48,30 +48,43 @@ void main(uint3 dt : SV_DispatchThreadID)
 
     const float t = clamp(tParam, 0.0, 2.0);
     const float2 uvPrev = uv + F * t * tex;
-    const float2 uvCur  = uv - F * (1.0 - t) * tex;
+    const float2 uvCur  = uv - F * (1.0 - t) * tex;    // for t > 1: uv + F*(t-1) (forward in time)
 
     // Divergence: how much the field disagrees with itself at the sampled point.
     const float2 F2 = flowTex.SampleLevel(samLinear, uvPrev, 0);
     const float  div = distance(F, F2);
-
-    const float3 cPrev = texPrev.SampleLevel(samLinear, uvPrev, 0).rgb;
-    const float3 cCur  = texCur.SampleLevel(samLinear, uvCur, 0).rgb;
-    const float  yPrev = prevY.SampleLevel(samLinear, uvPrev, 0);
-    const float  yCur  = curY.SampleLevel(samLinear, uvCur, 0);
-
-    // Weights: time position, then occlusion confidence.
-    float wPrev = (1.0 - t) * exp(-abs(yPrev - yCur) / max(tau, 1e-4) * (kOcc * 0.5))
-                          * exp(-div / max(flowClamp, 1.0) * kOcc);
-    float wCur  = t;
-
-    const float sum = wPrev + wCur;
-    float3 outC = (cPrev * wPrev + cCur * wCur) / max(sum, 1e-5);
-
-    // Fallback: when the previous side is fully discredited, show the current
-    // frame content at this pixel (crisp, never a stale smear).
-    const float prevSupport = saturate(wPrev / max(sum, 1e-5));
     const float3 curHere = texCur.SampleLevel(samLinear, uv, 0).rgb;
-    outC = lerp(outC, curHere, 1.0 - prevSupport);
+
+    float3 outC;
+    if (t > 1.0)
+    {
+        // Extrapolation ("predictive motion"): only the newest frame exists on
+        // this side of time, so continue its motion along the flow. Where the
+        // field is inconsistent, trust the unwarped current frame instead.
+        const float3 cAhead = texCur.SampleLevel(samLinear, uvCur, 0).rgb;
+        const float2 Fa = flowTex.SampleLevel(samLinear, uvCur, 0);
+        const float  conf = exp(-distance(F, Fa) / max(flowClamp, 1.0) * kOcc);
+        outC = lerp(curHere, cAhead, conf);
+    }
+    else
+    {
+        const float3 cPrev = texPrev.SampleLevel(samLinear, uvPrev, 0).rgb;
+        const float3 cCur  = texCur.SampleLevel(samLinear, uvCur, 0).rgb;
+        const float  yPrev = prevY.SampleLevel(samLinear, uvPrev, 0);
+        const float  yCur  = curY.SampleLevel(samLinear, uvCur, 0);
+
+        // Weights: time position, then occlusion confidence of the previous side.
+        // A discredited previous sample (occlusion / inconsistent flow) hands its
+        // weight to the WARPED current sample, so moving content stays in place.
+        // (Earlier versions additionally blended toward the UNWARPED current
+        // frame in proportion to (1 - prev share) — about half of every
+        // mid-point frame — which produced a double image of all motion.)
+        const float occ   = exp(-abs(yPrev - yCur) / max(tau, 1e-4) * (kOcc * 0.5))
+                          * exp(-div / max(flowClamp, 1.0) * kOcc);
+        const float wPrev = (1.0 - t) * occ;
+        const float wCur  = t + (1.0 - t) * (1.0 - occ);
+        outC = (cPrev * wPrev + cCur * wCur) / max(wPrev + wCur, 1e-5);
+    }
 
     dst[dt.xy] = float4(max(outC, 0.0), 1.0);
 }

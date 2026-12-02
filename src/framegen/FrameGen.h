@@ -40,9 +40,13 @@ inline void UploadCb(ID3D11DeviceContext* ctx, ID3D11Buffer* cb, const FgCb& v) 
 
 class FrameGen {
 public:
-    // Compiles shaders and allocates textures for a source size.
-    bool Init(Device& dev, uint32_t srcW, uint32_t srcH, FgQuality q, float artifactSup);
+    // Compiles shaders and allocates textures for a source size/format.
+    // `srcFmt` is the format of the frames passed to OnNewRealFrame().
+    bool Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFmt,
+              FgQuality q, float artifactSup);
     void Shutdown();
+    // Forget history (e.g. after a discontinuity); the next two frames re-arm.
+    void ResetHistory() { hasPrev_ = hasCur_ = false; }
 
     // Feed a new real frame (engine-owned texture); internally rotates prev<-cur.
     // Runs on the present thread with the shared context.
@@ -55,11 +59,17 @@ public:
     // texture stays valid until the next Generate()/OnNewRealFrame() call.
     ID3D11Texture2D* Generate(double t);
 
-    // Applies quality/artifact-suppression changes live.
-    void ApplySettings(FgQuality q, float artifactSup);
+    // Applies quality/artifact-suppression changes live; re-allocates the flow
+    // field when the preset changes its grid step. Returns false on failure.
+    bool ApplySettings(FgQuality q, float artifactSup);
 
-    uint32_t Width()  const { return w_; }
-    uint32_t Height() const { return h_; }
+    // Increments whenever history is invalidated (init, flow re-allocation);
+    // the engine resets its pacer when it changes.
+    uint32_t    Generation() const { return generation_; }
+    uint32_t    Width()  const { return w_; }
+    uint32_t    Height() const { return h_; }
+    DXGI_FORMAT Format() const { return fmt_; }
+    static constexpr DXGI_FORMAT kOutFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 private:
     struct YChain {  // rgba + luma pyramid (full / 1/2 / 1/4)
@@ -71,10 +81,12 @@ private:
     void BuildYChain(YChain& y);
     void ComputeYChain(YChain& y);          // rgba -> full -> half -> quart
     void RecomputeFlow();                   // coarse (+ refine) after each real frame
+    bool AllocFlow();                       // flow textures for the current grid step
     float FlowClampPx() const { return clampFrac_ * sqrtf(float(w_ * w_ + h_ * h_)); }
 
     Device* dev_ = nullptr;
     uint32_t w_ = 0, h_ = 0, gw_ = 0, gh_ = 0;
+    DXGI_FORMAT fmt_ = DXGI_FORMAT_B8G8R8A8_UNORM;
 
     YChain a_, b_;                          // a = previous real frame, b = latest
     bool hasPrev_ = false, hasCur_ = false;
@@ -82,7 +94,7 @@ private:
     CPtr<ID3D11Texture2D> flowA_, flowB_;
     CPtr<ID3D11ShaderResourceView> flowASrv_, flowBSrv_;
     CPtr<ID3D11UnorderedAccessView> flowAUav_, flowBUav_;
-    CPtr<ID3D11Texture2D> out_;
+    CPtr<ID3D11Texture2D> out_;             // RGBA8 (typed-UAV safe on all D3D11 HW)
     CPtr<ID3D11UnorderedAccessView> outUav_;
     CPtr<ID3D11Buffer> cb_;
     CPtr<ID3D11SamplerState> samPoint_, samLinear_;
@@ -92,6 +104,8 @@ private:
     // Tunables (quality preset + artifact suppression slider).
     int   coarseR_ = 12, refineR_ = 5;
     int   gridStep_ = 8;
+    int   allocStep_ = 0;
+    uint32_t generation_ = 0;                   // grid step the flow textures were sized for
     bool  useRefine_ = true;
     float tau_ = 0.10f, kOcc_ = 14.0f, clampFrac_ = 0.12f;
 };

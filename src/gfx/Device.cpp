@@ -1,50 +1,96 @@
 #include "gfx/Device.h"
 #include "util/Log.h"
-#include <dxgi1_2.h>
+#include <d3d11_4.h>
+#include <dxgi1_6.h>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 
 namespace fs {
 
-bool Device::Init(bool debugLayer) {
+// Picks the adapter by GPU preference (IDXGIFactory6, Win10 1803+). Falls back
+// to the default adapter (null) when the API is unavailable.
+static CPtr<IDXGIAdapter1> PickAdapter(bool minimumPower) {
+    CPtr<IDXGIFactory1> f1;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(f1.GetAddressOf())))) return {};
+    CPtr<IDXGIFactory6> f6;
+    if (FAILED(f1.As(&f6))) return {};
+    const DXGI_GPU_PREFERENCE pref = minimumPower ? DXGI_GPU_PREFERENCE_MINIMUM_POWER
+                                                  : DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE;
+    for (UINT i = 0; ; ++i) {
+        CPtr<IDXGIAdapter1> a;
+        if (FAILED(f6->EnumAdapterByGpuPreference(i, pref, IID_PPV_ARGS(a.GetAddressOf())))) break;
+        DXGI_ADAPTER_DESC1 d{};
+        if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) return a;
+    }
+    return {};
+}
+
+bool Device::Init(bool debugLayer, bool preferMinimumPower) {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     if (debugLayer) flags |= D3D11_CREATE_DEVICE_DEBUG;
 
-    D3D_FEATURE_LEVEL levels[] = {
-        D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0
-    };
+    D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
     CPtr<ID3D11Device> dev; CPtr<ID3D11DeviceContext> ctx; D3D_FEATURE_LEVEL got{};
 
-    HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-                                   levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
-                                   dev.GetAddressOf(), &got, ctx.GetAddressOf());
+    CPtr<IDXGIAdapter1> chosen = PickAdapter(preferMinimumPower);
+    // With an explicit adapter the driver type must be UNKNOWN.
+    auto create = [&](UINT fl) {
+        return D3D11CreateDevice(chosen.Get(), chosen ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
+                                 nullptr, fl, levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
+                                 dev.ReleaseAndGetAddressOf(), &got, ctx.ReleaseAndGetAddressOf());
+    };
+    HRESULT hr = create(flags);
     if (FAILED(hr) && debugLayer) {          // D3D SDK layers absent: retry without
-        flags &= ~D3D11_CREATE_DEVICE_DEBUG;
-        hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-                               levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
-                               dev.GetAddressOf(), &got, ctx.GetAddressOf());
+        flags &= ~UINT(D3D11_CREATE_DEVICE_DEBUG);
+        hr = create(flags);
     }
     if (FAILED(hr)) { LOGE("D3D11CreateDevice failed 0x%08lX", (unsigned long)hr); return false; }
 
     dev_ = std::move(dev);
     ctx_ = std::move(ctx);
 
+    // Windows.Graphics.Capture uses this device from its own threadpool threads
+    // (frame-pool surface management) while the present thread drives the
+    // immediate context. Serialize context access to make that safe.
+    CPtr<ID3D11Multithread> mt;
+    if (SUCCEEDED(ctx_.As(&mt))) mt->SetMultithreadProtected(TRUE);
+    else LOGW("ID3D11Multithread unavailable; WGC + present thread may race");
+
     CPtr<IDXGIDevice> dxgiDev;
     if (SUCCEEDED(dev_.As(&dxgiDev))) {
-        // GetParent QIs the owning adapter to the requested interface (AddRef'd),
-        // so the ComPtr adopts it directly — no ambiguity like GetAdapter(IDXGIAdapter**).
-        dxgiDev->GetParent(IID_PPV_ARGS(adapter_.ReleaseAndGetAddressOf()));
+        CPtr<IDXGIAdapter> a;
+        if (SUCCEEDED(dxgiDev->GetAdapter(a.GetAddressOf()))) a.As(&adapter_);
         if (adapter_) {
             CPtr<IDXGIFactory2> f;
             adapter_->GetParent(IID_PPV_ARGS(f.GetAddressOf()));
             factory_ = std::move(f);
         }
     }
+    if (!factory_) { LOGE("DXGI factory unavailable"); dev_.Reset(); ctx_.Reset(); return false; }
 
-    LOGI("D3D11 device ready (FL 0x%04X, adapter %ls)", got, AdapterName().c_str());
+    CPtr<IDXGIFactory5> f5;
+    BOOL allow = FALSE;
+    if (SUCCEEDED(factory_.As(&f5)) &&
+        SUCCEEDED(f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allow, sizeof(allow))))
+        tearing_ = allow == TRUE;
+
+    LOGI("D3D11 device ready (FL 0x%04X, adapter %ls, tearing=%d, typedUAV BGRA8=%d RGBA8=%d)",
+         unsigned(got), AdapterName().c_str(), int(tearing_),
+         int(SupportsTypedUavStore(DXGI_FORMAT_B8G8R8A8_UNORM)),
+         int(SupportsTypedUavStore(DXGI_FORMAT_R8G8B8A8_UNORM)));
     return true;
+}
+
+bool Device::SupportsTypedUavStore(DXGI_FORMAT fmt) const {
+    if (!dev_) return false;
+    UINT support = 0;
+    if (FAILED(dev_->CheckFormatSupport(fmt, &support))) return false;
+    return (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
+}
+
+bool Device::Lost() const {
+    return dev_ && FAILED(dev_->GetDeviceRemovedReason());
 }
 
 CPtr<ID3D11Texture2D> Device::CreateTexture(uint32_t w, uint32_t h, DXGI_FORMAT fmt,
@@ -90,6 +136,56 @@ std::wstring Device::AdapterName() const {
     DXGI_ADAPTER_DESC1 d{};
     if (FAILED(adapter_->GetDesc1(&d))) return L"<unknown>";
     return d.Description;
+}
+
+// ----------------------------------------------------------------- GpuTimer --
+bool GpuTimer::Init(ID3D11Device* dev) {
+    D3D11_QUERY_DESC dj{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+    D3D11_QUERY_DESC ts{ D3D11_QUERY_TIMESTAMP, 0 };
+    for (auto& s : slots_) {
+        if (FAILED(dev->CreateQuery(&dj, s.disjoint.ReleaseAndGetAddressOf())) ||
+            FAILED(dev->CreateQuery(&ts, s.t0.ReleaseAndGetAddressOf())) ||
+            FAILED(dev->CreateQuery(&ts, s.t1.ReleaseAndGetAddressOf())))
+            return false;
+        s.pending = false;
+    }
+    write_ = read_ = 0;
+    open_ = false;
+    return true;
+}
+
+void GpuTimer::Begin(ID3D11DeviceContext* ctx) {
+    Slot& s = slots_[write_];
+    if (s.pending || !s.disjoint) return;           // ring full: skip this measurement
+    ctx->Begin(s.disjoint.Get());
+    ctx->End(s.t0.Get());
+    open_ = true;
+}
+
+void GpuTimer::End(ID3D11DeviceContext* ctx) {
+    if (!open_) return;
+    Slot& s = slots_[write_];
+    ctx->End(s.t1.Get());
+    ctx->End(s.disjoint.Get());
+    s.pending = true;
+    open_ = false;
+    write_ = (write_ + 1) % kSlots;
+}
+
+bool GpuTimer::Collect(ID3D11DeviceContext* ctx, double* ms) {
+    Slot& s = slots_[read_];
+    if (!s.pending) return false;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+    if (ctx->GetData(s.disjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+        return false;                               // not finished yet
+    UINT64 a = 0, b = 0;
+    const bool okA = ctx->GetData(s.t0.Get(), &a, sizeof(a), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+    const bool okB = ctx->GetData(s.t1.Get(), &b, sizeof(b), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+    s.pending = false;
+    read_ = (read_ + 1) % kSlots;
+    if (!okA || !okB || dj.Disjoint || dj.Frequency == 0 || b < a) return false;
+    *ms = double(b - a) * 1000.0 / double(dj.Frequency);
+    return true;
 }
 
 } // namespace fs

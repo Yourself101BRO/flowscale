@@ -2,17 +2,24 @@
 //
 // Thread rules (docs/ARCHITECTURE.md):
 //   * the present thread owns the D3D11 immediate context and every pass;
-//   * the UI thread only mutates an atomic settings snapshot and start/stop flags;
-//   * WGC delivers surfaces on threadpool threads — we only store refs there.
+//   * the UI thread calls Start/Stop/ApplySettings only; Start/Stop also create
+//     and destroy the presenter window (it must live on the UI thread);
+//   * WGC delivers frames on threadpool threads — they only store a reference
+//     and signal an event.
+// When the present loop ends on its own (target closed, device lost, capture
+// failed) it posts `kMsgEngineExited` to the notify window; the UI then calls
+// Stop() — the present thread never joins itself.
 #pragma once
 #include <atomic>
 #include <memory>
 #include <mutex>
 #include <stop_token>
+#include <string>
 #include <thread>
 #include <vector>
 #include "capture/ICapture.h"
 #include "core/PacerMath.h"
+#include "core/ScaleMath.h"
 #include "core/Settings.h"
 #include "core/Stats.h"
 #include "framegen/FrameGen.h"
@@ -31,30 +38,38 @@ struct TargetWindow {
 
 class Engine {
 public:
+    static constexpr UINT kMsgEngineExited = WM_APP + 0x31;
+
     static Engine& I();
 
-    bool Start(HWND target, const Settings& s);
+    bool Start(HWND target, const Settings& s, HWND notify);
     void Stop();
     bool Running() const { return running_.load(std::memory_order_relaxed); }
+    // Why the last session ended by itself (empty when stopped by the user).
+    std::wstring ExitReason() const;
+    // Why the last Start() failed.
+    const std::wstring& StartError() const { return startError_; }
 
-    // UI thread: swap the settings snapshot; picked up on the next present tick.
+    // UI thread: publish a new settings snapshot; applied on the next tick.
     void ApplySettings(const Settings& s);
     Settings CurrentSettings() const;
+    void RequestShaderReload() { shaderReload_.store(true, std::memory_order_relaxed); }
 
-    // Window picker data.
+    std::wstring AdapterName() const { return dev_.AdapterName(); }
+
     static std::vector<TargetWindow> EnumerateTargets();
-
-    bool TargetClosed() const;
 
     Stats stats;
 
 private:
     Engine() = default;
     void PresentLoop(std::stop_token st);
-    void ApplyLive(const Settings& s);          // present-thread side
-    TickDecision TickPacer(double now);         // mutex-guarded pacer read
-    double pacerLatestArrival();                // mutex-guarded pacer read
-    bool EnsureFrameGen(const Settings& s);     // lazy (re)init at capture size
+    bool AllocateForSource(const Settings& s);   // realTex_ + scaler (+ FG) at capture size
+    void ApplyLive(const Settings& s);
+    void ConfigurePacer(const Settings& s);
+    void SyncPacerWithFrameGen(const Settings& s);   // reset pacer when FG history was lost
+    void WaitForWork(double deadline, bool polled);
+    void ExitLoop(const std::wstring& why);
 
     Device            dev_;
     std::unique_ptr<ICapture> capture_;
@@ -62,16 +77,28 @@ private:
     Hud               hud_;
     ScalerChain       scaler_;
     FrameGen          frameGen_;
+    FramePacer        pacer_;
+    GpuTimer          gpuFrame_, gpuFlow_;
 
-    CPtr<ID3D11Texture2D> realTex_;   // latest real frame at capture size (BGRA)
-    CPtr<ID3D11Texture2D> finalTex_;  // scaler output at monitor size
-    uint32_t capW_ = 0, capH_ = 0;
+    CPtr<ID3D11Texture2D> realTex_;   // latest real frame at capture size/format
+    uint32_t    capW_ = 0, capH_ = 0;
+    DXGI_FORMAT capFmt_ = DXGI_FORMAT_B8G8R8A8_UNORM;
+    OutRect     outRect_{};
+    bool        fgReady_ = false;     // frameGen_ allocated for the current source
+    uint32_t    fgGeneration_ = 0;    // last FrameGen::Generation() the pacer was synced to
+
+    HANDLE      timer_ = nullptr;     // high-resolution waitable timer (present thread)
+    HWND        notify_ = nullptr;
 
     std::jthread      presentThread_;
     std::atomic<bool> running_{ false };
+    std::atomic<bool> shaderReload_{ false };
+    std::atomic<uint64_t> settingsVersion_{ 0 };
     mutable std::mutex settingsMtx_;
     Settings          settings_;
-    PacerMath         pacer_{ 1.0 };
+    mutable std::mutex exitMtx_;
+    std::wstring      exitReason_;
+    std::wstring      startError_;
 };
 
 } // namespace fs

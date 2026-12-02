@@ -6,21 +6,28 @@
 namespace fs {
 
 enum class ScaleAlgo { Nearest, Bilinear, SharpBilinear, Lanczos3, FS1, UserShader };
-enum class FgMode    { Off, X2, X3, X4 };
+// How the captured image is fitted to the monitor.
+enum class ScaleMode { Fit, Stretch, Integer, Custom };
+// Off; Fixed = `fgMultiplier` outputs per real frame; Adaptive = fill the display
+// refresh (or fpsCap when set) whatever the source rate is.
+enum class FgMode    { Off, Fixed, Adaptive };
 enum class FgQuality { Performance, Balanced, Quality };
 
 struct Settings {
     ScaleAlgo  algo       = ScaleAlgo::Lanczos3;
-    float      scaleFactor = 1.5f;        // source window -> monitor fill factor
+    ScaleMode  scaleMode  = ScaleMode::Fit;
+    float      scaleFactor = 1.5f;        // ScaleMode::Custom: output = source * factor (centered)
     FgMode     fgMode     = FgMode::Off;
+    int        fgMultiplier = 2;          // FgMode::Fixed: 2..8 outputs per real frame
     FgQuality  fgQuality  = FgQuality::Balanced;
-    bool       predictive = false;        // extrapolate motion to t<=1.5 (lower latency)
+    bool       predictive = false;        // extrapolate past the newest frame (lowest latency)
     float      casAmount  = 0.30f;        // pre-sharpen 0..1
-    float      rcasAmount = 0.40f;        // post-sharpen on generated frames 0..1
+    float      rcasAmount = 0.40f;        // post-sharpen after scaling 0..1
     float      artifactSuppression = 0.50f; // 0..1: clamps flow + occlusion strength
     bool       showHud    = true;
-    bool       hdrPass    = false;        // try HDR swapchain when capture is float16
-    int        fpsCap     = 0;            // 0 = display refresh; else hard present cap
+    bool       allowTearing = false;      // VRR / tearing present (Present(0, ALLOW_TEARING))
+    bool       hdrPass    = false;        // reserved: HDR pipeline not implemented yet (ignored)
+    int        fpsCap     = 0;            // 0 = none; Adaptive FG: output target (0 = refresh)
     std::wstring userShaderName;          // file in shaders/user (when algo == UserShader)
 
     // Target descriptor (what we capture).
@@ -34,8 +41,16 @@ struct Settings {
 
     // ---- conversions for the UI layer ----
     static const wchar_t* AlgoName(ScaleAlgo a);
-    static const wchar_t* FgModeName(FgMode m);
+    static const wchar_t* ScaleModeName(ScaleMode m);
     static const wchar_t* FgQualityName(FgQuality q);
+    // Short label for the HUD / status ("Off", "x3", "Adaptive").
+    std::wstring FgLabel() const;
+
+    // The frame-generation combo is one flat list: Off, x2..x6, x8, Adaptive.
+    static int            FgChoiceCount();
+    static const wchar_t* FgChoiceName(int i);
+    void                  SetFgChoice(int i);
+    int                   FgChoice() const;
 };
 
 } // namespace fs

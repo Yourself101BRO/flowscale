@@ -376,3 +376,61 @@ inline BOOL ClientToScreen(HWND, POINT*) { return TRUE; }
 enum : UINT { DT_SINGLELINE = 0x20, DT_CENTER = 0x1, DT_VCENTER = 0x4, DT_LEFT = 0x0,
               DT_NOPREFIX = 0x800, DT_END_ELLIPSIS = 0x8000 };
 inline int DrawTextW(HDC, LPCWSTR, int, RECT*, UINT) { return 0; }
+
+// ---- additions for FlowScale phase-1 engine (real signatures) ----
+typedef long long LONGLONG;
+struct FILETIME { DWORD dwLowDateTime; DWORD dwHighDateTime; };
+#ifndef WM_APP
+#define WM_APP 0x8000
+#endif
+#define WM_MOUSEACTIVATE 0x0021
+#define MA_NOACTIVATE 3
+#define HTTRANSPARENT (-1)
+#define WS_EX_LAYERED 0x00080000L
+#define WS_EX_TRANSPARENT 0x00000020L
+#define LWA_ALPHA 0x00000002
+#define WDA_NONE 0x00000000
+#define ENUM_CURRENT_SETTINGS ((DWORD)-1)
+#define FILE_ATTRIBUTE_DIRECTORY 0x00000010
+#define TIMER_ALL_ACCESS 0x1F0003
+#define MOD_NOREPEAT 0x4000
+#ifndef VK_F5
+#define VK_F5 0x74
+#endif
+#define MAXIMUM_WAIT_OBJECTS 64
+struct MONITORINFOEXW : MONITORINFO { wchar_t szDevice[32]; };
+struct DEVMODEW {
+    wchar_t dmDeviceName[32]; WORD dmSpecVersion; WORD dmDriverVersion; WORD dmSize; WORD dmDriverExtra;
+    DWORD dmFields; DWORD dmBitsPerPel; DWORD dmPelsWidth; DWORD dmPelsHeight; DWORD dmDisplayFlags;
+    DWORD dmDisplayFrequency;
+};
+struct WIN32_FIND_DATAW {
+    DWORD dwFileAttributes; FILETIME ftCreationTime; FILETIME ftLastAccessTime; FILETIME ftLastWriteTime;
+    DWORD nFileSizeHigh; DWORD nFileSizeLow; DWORD dwReserved0; DWORD dwReserved1;
+    wchar_t cFileName[260]; wchar_t cAlternateFileName[14];
+};
+inline BOOL GetMonitorInfoW(HMONITOR, MONITORINFOEXW*) { return FALSE; }
+inline BOOL EnumDisplaySettingsW(const wchar_t*, DWORD, DEVMODEW*) { return FALSE; }
+inline BOOL SetLayeredWindowAttributes(HWND, DWORD, BYTE, DWORD) { return FALSE; }
+inline BOOL SetWindowDisplayAffinity(HWND, DWORD) { return FALSE; }
+inline HWND GetShellWindow() { return nullptr; }
+inline HWND GetDesktopWindow() { return nullptr; }
+inline BOOL IsWindow(HWND) { return FALSE; }
+inline HANDLE CreateEventW(void*, BOOL, BOOL, const wchar_t*) { return nullptr; }
+inline BOOL SetEvent(HANDLE) { return FALSE; }
+inline HANDLE CreateWaitableTimerExW(void*, const wchar_t*, DWORD, DWORD) { return nullptr; }
+typedef void (*PTIMERAPCROUTINE)(void*, DWORD, DWORD);
+struct REASON_CONTEXT;
+inline BOOL SetWaitableTimerEx(HANDLE, const LARGE_INTEGER*, LONG, PTIMERAPCROUTINE, void*, REASON_CONTEXT*, ULONG) { return FALSE; }
+inline DWORD WaitForMultipleObjects(DWORD, const HANDLE*, BOOL, DWORD) { return 0; }
+inline DWORD WaitForSingleObjectEx(HANDLE, DWORD, BOOL) { return 0; }
+inline HANDLE FindFirstFileW(const wchar_t*, WIN32_FIND_DATAW*) { return nullptr; }
+inline BOOL FindNextFileW(HANDLE, WIN32_FIND_DATAW*) { return FALSE; }
+inline BOOL FindClose(HANDLE) { return FALSE; }
+inline BOOL SetDefaultDllDirectories(DWORD) { return FALSE; }
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#define LOAD_LIBRARY_SEARCH_APPLICATION_DIR 0x00000200
+#define LOAD_LIBRARY_SEARCH_DEFAULT_DIRS 0x00001000
+inline HANDLE GetCurrentThread() { return nullptr; }
+inline BOOL SetThreadPriority(HANDLE, int) { return FALSE; }
+#define THREAD_PRIORITY_HIGHEST 2

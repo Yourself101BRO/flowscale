@@ -1,14 +1,19 @@
 // FlowScale — live statistics + HUD presentation state.
+//
+// Threading: every On*() call happens on the present thread, which owns the
+// sample rings without locking. Once per publish interval the present thread
+// condenses them into a HudState under a mutex; the UI thread and the HUD only
+// ever read that published copy (Snapshot()). No ring is touched by two threads.
 #pragma once
-#include <atomic>
-#include <array>
 #include <cmath>
+#include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace fs {
 
-// Fixed-capacity ring of samples in seconds, with percentile queries.
+// Fixed-capacity ring of samples, with percentile queries.
 class MetricRing {
 public:
     explicit MetricRing(size_t capacity = 240) : buf_(capacity) {}
@@ -21,22 +26,28 @@ public:
     void Clear() { head_ = 0; count_ = 0; }
     size_t Count() const { return count_; }
 
-    // Percentile in 0..1 over the current window (approximate: partial sort copy).
-    double Percentile(double p) const;
+    double Percentile(double p) const;   // p in 0..1
+    // Samples >= `from` (single pass); also reports their min and max.
+    size_t CountAtLeast(double from, double* minOut, double* maxOut) const;
     double Mean() const;
+    double StdDev() const;
 
 private:
     std::vector<double> buf_;
     size_t head_ = 0, count_ = 0;
 };
 
-// Snapshot the present thread pushes to the UI/HUD once per interval.
+// Published snapshot (UI status line + HUD).
 struct HudState {
-    float srcFps = 0;       // measured source (capture) FPS
-    float outFps = 0;       // presented FPS
-    float genFps = 0;       // generated-frame share of outFps
-    float latencyP50 = 0;   // capture->present ms
+    float srcFps = 0;         // real frames captured per second (what the game renders)
+    float outFps = 0;         // frames presented per second (real + generated)
+    float genFps = 0;         // generated frames presented per second
+    float latencyP50 = 0;     // capture arrival -> present submit, ms
     float latencyP95 = 0;
+    float frameTimeMs = 0;    // mean present-to-present interval, ms
+    float pacingJitterMs = 0; // std-dev of present-to-present interval, ms
+    float gpuMs = 0;          // GPU time per presented frame (scale + FG + HUD), ms
+    float gpuFlowMs = 0;      // GPU time of the per-real-frame optical-flow pass, ms
     bool  neuralActive = false;
     std::wstring fgLabel = L"Off";
     std::wstring algoLabel;
@@ -45,35 +56,38 @@ struct HudState {
 
 class Stats {
 public:
-    // Present-thread side --------------------------------------------------
-    void OnSourceFrame(double arrivalTime)      { srcArrivals_.Push(arrivalTime); }
-    void OnPresent(double submitTime)           { presents_.Push(submitTime); }
-    void OnGenerated()                          { ++genCount_; }
-    void OnFrameLatency(double seconds)         { latency_.Push(seconds); }
+    // ---- present thread --------------------------------------------------
+    void OnSourceFrame(double arrival) { srcArrivals_.Push(arrival); }
+    void OnPresent(double submit, bool generated) {
+        if (lastPresent_ > 0.0) presentGaps_.Push(submit - lastPresent_);
+        lastPresent_ = submit;
+        ++presentsInWindow_;
+        if (generated) ++gensInWindow_;
+    }
+    void OnFrameLatency(double seconds) { latency_.Push(seconds); }
+    void OnGpuTime(double ms)     { gpu_.Push(ms); }
+    void OnGpuFlowTime(double ms) { gpuFlow_.Push(ms); }
 
-    // Clears every counter (new session). Atomic members make Stats
-    // non-copy-assignable, so reset in place instead of `stats = Stats{}`.
-    void Reset() {
-        srcArrivals_.Clear();
-        presents_.Clear();
-        latency_.Clear();
-        srcFps_.store(0.f, std::memory_order_relaxed);
-        outFps_.store(0.f, std::memory_order_relaxed);
-        genCount_.store(0, std::memory_order_relaxed);
+    // Condenses the window into the published HudState when `now` passed the
+    // publish interval. Returns true when it published.
+    bool MaybePublish(double now, const std::wstring& fgLabel, const std::wstring& algoLabel);
+
+    void Reset();   // present thread stopped: safe to call from the UI thread
+
+    // ---- any thread ------------------------------------------------------
+    HudState Snapshot() const {
+        std::lock_guard<std::mutex> g(pubMtx_);
+        return published_;
     }
 
-    // Exponential moving averages for FPS reporting.
-    void SetSrcFps(float fps)  { srcFps_.store(fps, std::memory_order_relaxed); }
-    void SetOutFps(float fps)  { outFps_.store(fps, std::memory_order_relaxed); }
-
-    // Reader side (UI/HUD) --------------------------------------------------
-    HudState Snapshot() const;
-    MetricRing& Latency() { return latency_; }
-
 private:
-    MetricRing srcArrivals_{ 240 }, presents_{ 240 }, latency_{ 240 };
-    std::atomic<float> srcFps_{ 0 }, outFps_{ 0 };
-    mutable std::atomic<uint32_t> genCount_{ 0 };
+    MetricRing srcArrivals_{ 512 }, presentGaps_{ 512 }, latency_{ 512 }, gpu_{ 256 }, gpuFlow_{ 128 };
+    double   lastPresent_ = 0.0;
+    double   windowStart_ = 0.0;
+    uint32_t presentsInWindow_ = 0, gensInWindow_ = 0;
+
+    mutable std::mutex pubMtx_;
+    HudState published_;
 };
 
 } // namespace fs

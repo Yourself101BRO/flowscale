@@ -1,54 +1,39 @@
-// FlowScale sharpening pass: RCAS-style robust contrast adaptive sharpening.
-// Reimplemented following the public algorithm description in the AMD FidelityFX
-// Super Resolution documentation (MIT); original code, not a source port.
-//
-// RCAS adds two protections plain CAS lacks:
-//  1. a luminance-proportional impulse limiter that suppresses halos near hard edges,
-//  2. an output clamp to the local input range.
-// Used post-generation on interpolated frames to recover blend softness.
+// FlowScale sharpening pass: robust contrast-adaptive sharpening (RCAS-style),
+// at output resolution after scaling.
+// Original implementation following the public description of RCAS in AMD's
+// FidelityFX Super Resolution 1 documentation (MIT): a 4-tap cross whose
+// negative lobe is limited per channel so the result can never leave the
+// neighbourhood's [min, max] range (no halos).
+//   srcSize == dstSize (runs after the scale pass)
 #include "register_map.hlsli"
 
-float Luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+static const float kLobeLimit = 0.25 - (1.0 / 16.0);
 
 [numthreads(8, 8, 1)]
 void main(uint3 dt : SV_DispatchThreadID)
 {
     if (dt.x >= dstSize.x || dt.y >= dstSize.y) return;
-
-    const float2 uv    = (float2(dt.x, dt.y) + 0.5) / float2(dstSize);
-    const float2 texel = 1.0 / float2(srcSize);
+    const int2 p  = int2(dt.xy);
+    const int2 mx = int2(srcSize) - 1;
 
     //    b
-    //  d e f      RCAS cross neighborhood (matches public docs pattern)
+    //  d e f
     //    h
-    const float4 b = src.SampleLevel(samPoint, uv + float2(0, -texel.y), 0);
-    const float4 d = src.SampleLevel(samPoint, uv + float2(-texel.x, 0), 0);
-    const float4 e = src.SampleLevel(samPoint, uv, 0);
-    const float4 f = src.SampleLevel(samPoint, uv + float2( texel.x, 0), 0);
-    const float4 h = src.SampleLevel(samPoint, uv + float2(0,  texel.y), 0);
+    const float3 b = src.Load(int3(clamp(p + int2(0, -1), 0, mx), 0)).rgb;
+    const float3 d = src.Load(int3(clamp(p + int2(-1, 0), 0, mx), 0)).rgb;
+    const float3 e = src.Load(int3(p, 0)).rgb;
+    const float3 f = src.Load(int3(clamp(p + int2( 1, 0), 0, mx), 0)).rgb;
+    const float3 h = src.Load(int3(clamp(p + int2(0,  1), 0, mx), 0)).rgb;
 
-    const float4 hitMin = min(min(d, h), min(b, min(f, e)));
-    const float4 hitMax = max(max(d, h), max(b, max(f, e)));
+    const float3 mn4 = min(min(b, d), min(f, h));
+    const float3 mx4 = max(max(b, d), max(f, h));
 
-    // Luma-weighted neighborhood average (smoother than a plain mean).
-    const float4 w = float4(1.0, 2.0, 2.0, 1.0) / 6.0;   // not applied per-channel; see below
-    float4 noise4 = float4(Luma(d.rgb), Luma(b.rgb), Luma(f.rgb), Luma(h.rgb));
-    const float nl = dot(noise4, w);
-    const float el = Luma(e.rgb);
+    // Largest negative lobe that keeps the output inside [0,1] for every channel.
+    const float3 hitMin = mn4 / max(4.0 * mx4, 1e-5);
+    const float3 hitMax = (1.0 - mx4) / min(4.0 * mn4 - 4.0, -1e-5);
+    const float3 lobe3 = max(-hitMin, hitMax);
+    const float lobe = max(-kLobeLimit, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * saturate(sharpen);
 
-    // Sharpening amount: slider 0..1 maps through the documented RCAS curve.
-    const float sharp = clamp(sharpen, 0.0, 1.0);
-    const float amount = (sharp * sharp) * 0.5;          // 0..0.5 effective
-
-    // Limit: distance from center luma to local extrema, normalized.
-    const float lim = saturate(min(min(nl, 2.0 - nl), el));
-
-    // RGB impulse with per-channel soft clamp against the local range.
-    float3 impulse = amount * (e.rgb - (d.rgb + b.rgb + f.rgb + h.rgb) * 0.25) * lim;
-    float3 outC = e.rgb - impulse;
-
-    // Denoise-style clamp: never exceed the cross neighborhood range.
-    outC = clamp(outC, hitMin.rgb, hitMax.rgb);
-
-    dst[dt.xy] = float4(max(outC, 0.0), e.a);
+    const float3 outC = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+    dst[dt.xy] = float4(saturate(outC), 1.0);
 }

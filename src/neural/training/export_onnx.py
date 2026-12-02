@@ -15,7 +15,7 @@ def export_upscaler(ckpt_path: Path, out: Path):
     sys.path.insert(0, str(Path(__file__).parent))
     from train_upscaler import UpscaleNet
 
-    ckpt = torch.load(ckpt_path, map_location="cpu")
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)  # no pickle code execution
     model = UpscaleNet(scale=ckpt.get("scale", 2)).eval()
     model.load_state_dict(ckpt["state"])
 
@@ -39,7 +39,7 @@ def export_interpolator(ckpt_path: Path, out: Path):
     sys.path.insert(0, str(Path(__file__).parent))
     from train_interpolator import IFNetLite
 
-    ckpt = torch.load(ckpt_path, map_location="cpu")
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)  # no pickle code execution
     model = IFNetLite().eval()
     model.load_state_dict(ckpt["state"])
 

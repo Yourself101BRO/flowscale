@@ -1,0 +1,58 @@
+# Progress log
+
+Rule: an item is **done** only when it was verified the way stated. "PENDING" means the check
+has not been run yet. Benchmarks are never estimated — only measured numbers go here.
+
+## Verification status
+
+| Check | Status | How |
+|---|---|---|
+| Portable unit tests (pacer, geometry, flow/sampler math) | ✅ pass (macOS, 2026-12-02) | `cmake --build` + `fs_math_tests` |
+| Windows TU syntax check, standard + neural (stub SDK + real ORT 1.24.4 headers) | ✅ pass (macOS, 2026-12-02) | `bash scripts/syntax-check.sh --neural` |
+| MSVC build on GitHub Actions (standard + neural) | PENDING | push branch → CI |
+| HLSL compiles with D3DCompile (cs_5_0) | PENDING | first app start on Windows (errors go to `%LOCALAPPDATA%\FlowScale\flowscale.log`) |
+| On-hardware smoke test (RTX 4070 laptop) | PENDING | checklist below |
+| Performance numbers | NONE YET | nothing measured — none published |
+
+## On-hardware smoke test checklist (Phase 1 exit)
+
+Run the CI artifact `FlowScale-win64.zip` on the RTX 4070 laptop:
+
+1. Log shows the dGPU adapter name and `typedUAV RGBA8=1`.
+2. Windowed game at 1280×720 → Fit mode fills the screen with correct aspect, black bars.
+3. Each algorithm (Nearest, Bilinear, Sharp Bilinear, Lanczos 3, FS1) shows a sharp, unshifted image; CAS/RCAS sliders visibly sharpen.
+4. Clicking on the overlay reaches the game (click-through).
+5. FG x2 on a 60 fps game: HUD shows REAL ≈ 60, GENERATED ≈ +60, out ≈ 120 (on a ≥120 Hz panel); motion visibly smoother.
+6. x3/x4, Adaptive: GENERATED tracks the multiplier / refresh rate.
+7. Resize the game window while running → image recovers within a second.
+8. Close the game → overlay disappears, status says "target closed".
+9. "Entire monitor (desktop)" target → no feedback loop.
+10. VRR switch on a G-Sync panel → no crash; note latency HUD values with it on/off.
+
+Record results (pass/fail + HUD numbers + log excerpt) in the session log below.
+
+## Session log
+
+### 2026-12-02 — Phase 1 audit and foundation repair (branch `phase1/foundation-repair`)
+
+- Audited the whole repository → [AUDIT.md](AUDIT.md) (8 sections, every finding with status).
+- Fixed MSVC compile errors; made the stub ComPtr match real WRL so the Linux check catches them.
+- Rewrote the frame pacer (`src/core/PacerMath.h`) and its tests; FG now interpolates, with
+  x2–x8 and Adaptive modes.
+- Rewrote the present path: scaled output is presented into an aspect-correct rect; click-through,
+  capture-excluded presenter; VRR/tearing; device-loss handling; GPU timestamp timing.
+- Rewrote scaler chain and CAS/RCAS/Lanczos-3/sharp-bilinear shaders; fixed shader `#include`.
+- WGC: resize handling, cursor/border, QPC timestamps, safe frame handoff, monitor capture.
+  DDA: access-lost recovery, `DuplicateOutput1`. New capture factory with hybrid-GPU fallback.
+- Thread-safe stats; real/generated/output FPS, latency p50/p95, pacing jitter, GPU ms.
+- DirectML session config fixed; ORT now from NuGet (GitHub release assets were withdrawn
+  Nov 2026), SHA-256 pinned.
+- Security: `torch.load(weights_only=True)`, DLL search order, robust profile parsing + atomic
+  save, SHA-pinned GitHub Actions, read-only CI token, user-shader path validation.
+- Independent code review of the branch found 7 defects (swapchain-slot stall, predictive
+  frames being duplicates, WGC shutdown race, frozen image after resize, tearing flag, FG/pacer
+  desync, x7 setting) — all fixed (AUDIT.md section I). While fixing them, found and removed a
+  systematic ghosting blend in `warp_blend.hlsl` (R8).
+- CI now compiles every shader with `fxc /T cs_5_0` before building.
+- Not done (blocked on hardware / CI): MSVC build, HLSL compile, smoke test, measurements.
+- Next: push branch for CI; run smoke test; then Phase 2 item 1 (bidirectional flow + occlusion).

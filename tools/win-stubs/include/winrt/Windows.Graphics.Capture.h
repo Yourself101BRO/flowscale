@@ -1,5 +1,6 @@
 // winrt/Windows.Graphics.Capture.h stub
 #pragma once
+#include "Windows.Foundation.h"
 #include "Windows.Graphics.h"
 #include "Windows.Graphics.DirectX.Direct3D11.h"
 #include <functional>
@@ -46,6 +47,10 @@ struct GraphicsCaptureSession {
     explicit operator bool() const noexcept { return false; }
     void StartCapture() const {}
     void Close() const {}
+    void IsCursorCaptureEnabled(bool) const {}
+    bool IsCursorCaptureEnabled() const { return true; }
+    void IsBorderRequired(bool) const {}
+    bool IsBorderRequired() const { return true; }
 };
 
 // -- Direct3D11CaptureFrame --
@@ -57,6 +62,8 @@ struct Direct3D11CaptureFrame {
 
     Windows::Graphics::DirectX::Direct3D11::IDirect3DSurface Surface() const { return {}; }
     Windows::Graphics::SizeInt32 ContentSize() const { return {}; }
+    Windows::Foundation::TimeSpan SystemRelativeTime() const { return {}; }
+    void Close() const {}
 };
 
 // -- Direct3D11CaptureFramePool --
@@ -84,8 +91,7 @@ struct Direct3D11CaptureFramePool {
                   Windows::Graphics::SizeInt32 const& size) const {
         (void)device; (void)format; (void)bufferCount; (void)size;
     }
-    void StartCapture() const {}
-    void StopCapture() const {}
+    void Close() const {}
     Direct3D11CaptureFrame TryGetNextFrame() const { return {}; }
     GraphicsCaptureSession CreateCaptureSession(GraphicsCaptureItem const& item) const {
         (void)item; return {};

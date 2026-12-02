@@ -31,6 +31,7 @@ SRCS=(
   src/gfx/Hud.cpp
   src/capture/WGCCapture.cpp
   src/capture/DDACapture.cpp
+  src/capture/CaptureFactory.cpp
   src/scaling/ScalerChain.cpp
   src/framegen/FrameGen.cpp
   src/neural/NeuralEngine.cpp
@@ -61,22 +62,28 @@ for s in "${SRCS[@]}"; do check "$s"; done
 # Neural variant against the REAL onnxruntime headers (fetched on demand).
 if [ "$WITH_NEURAL" = "1" ]; then
   echo "-- neural variant (FS_WITH_NEURAL, real onnxruntime headers) --"
-  ORT_VER="1.30.1"
+  # ONNX Runtime's GitHub release assets were withdrawn in Nov 2026; the
+  # official NuGet package (DirectML build) is the source of truth now.
+  ORT_VER="1.24.4"
+  ORT_SHA="57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681"
   ORT_DIR="$REPO/_deps/ort-headers-$ORT_VER"
   if [ ! -f "$ORT_DIR/onnxruntime_cxx_api.h" ]; then
-    echo "   fetching onnxruntime-win-x64-$ORT_VER headers ..."
+    echo "   fetching Microsoft.ML.OnnxRuntime.DirectML $ORT_VER headers from NuGet ..."
     mkdir -p "$REPO/_deps"
+    PKG="$REPO/_deps/ort-$ORT_VER.nupkg"
     if command -v curl >/dev/null && command -v unzip >/dev/null; then
-      curl -sL --max-time 300 -o "$REPO/_deps/ort.zip" \
-        "https://github.com/microsoft/onnxruntime/releases/download/v$ORT_VER/onnxruntime-win-x64-$ORT_VER.zip" \
-      && unzip -q -o "$REPO/_deps/ort.zip" "onnxruntime-win-x64-$ORT_VER/include/*" -d "$REPO/_deps/" \
-      && rm -rf "$ORT_DIR" && mv "$REPO/_deps/onnxruntime-win-x64-$ORT_VER/include" "$ORT_DIR" \
-      && rm -f "$REPO/_deps/ort.zip"
+      curl -sfL --max-time 600 -o "$PKG" \
+        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/$ORT_VER/microsoft.ml.onnxruntime.directml.$ORT_VER.nupkg" \
+      && echo "$ORT_SHA  $PKG" | shasum -a 256 -c - >/dev/null \
+      && rm -rf "$REPO/_deps/ort-x" && unzip -q -o "$PKG" "build/native/include/*" -d "$REPO/_deps/ort-x" \
+      && rm -rf "$ORT_DIR" && mv "$REPO/_deps/ort-x/build/native/include" "$ORT_DIR" \
+      && rm -rf "$REPO/_deps/ort-x" "$PKG" \
+      || echo "   download or SHA-256 check failed"
     fi
   fi
   if [ -f "$ORT_DIR/onnxruntime_cxx_api.h" ]; then
     if ! g++ -fsyntax-only -std=c++20 -Wno-unknown-pragmas \
-          -D_WIN32 -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DUNICODE -D_UNICODE \
+          -include "$STUBS/fs_win32_prelude.h" -DNOMINMAX -DWIN32_LEAN_AND_MEAN -DUNICODE -D_UNICODE \
           -D_WIN32_WINNT=0x0A00 -DFS_WITH_NEURAL=1 '-DFS_VERSION="0.1.0"' \
           -I"$STUBS" -I"$ORT_DIR" -I"$REPO/src" "$REPO/src/neural/NeuralEngine.cpp" 2>/tmp/fs-neural.err; then
       echo "FAIL  src/neural/NeuralEngine.cpp (FS_WITH_NEURAL)"

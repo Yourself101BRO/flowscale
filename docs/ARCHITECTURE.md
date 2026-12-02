@@ -41,7 +41,7 @@ Compute passes, each following one binding contract
 
 Shipped scale passes: `nearest`, `bilinear`, `sharp_bilinear`, `lanczos3`, `fs1`
 (edge-adaptive, our own kernel). Any `.hlsl` that follows the contract can be dropped into
-`bin/shaders/user/` and hot-reloaded with F5 — see [SHADERS.md](SHADERS.md).
+`shaders\user\` and reloaded with Ctrl+Alt+F5 — see [SHADERS.md](SHADERS.md).
 
 ### 3. Frame generation — `src/framegen/`
 Flow-based interpolation, no ML required:
@@ -63,42 +63,61 @@ Quality presets map to grid step / pyramid depth / search radius:
 | Balanced | 8 | 1/4 + 1/2 | 12 / 5 | yes |
 | Quality | 8 | 1/4 + 1/2 | 16 / 6 | yes |
 
-### 4. Neural engine (optional) — `src/neural/`
-If `FS_WITH_NEURAL` is compiled in and `bin/models/*.onnx` exist:
-`neural_upscale.onnx` replaces the spatial scale pass, `neural_fg.onnx` replaces (or refines)
-the flow-based generator. ONNX Runtime executes on the same adapter; DirectML EP is used when
-available at runtime, otherwise CPU EP. See [NEURAL_ENGINE.md](NEURAL_ENGINE.md).
+### 4. Neural engine (experimental) — `src/neural/`
+Compiled with `FLOWSCALE_WITH_NEURAL=ON`. ONNX Runtime (DirectML EP, CPU fallback) is
+configured correctly, but the engine is **not connected to the render loop yet** and no model
+ships — see AUDIT.md F5 and ROADMAP Phase 2.
 
-### 5. Presentation — `src/gfx/Presenter.cpp`
-Borderless `WS_POPUP` window covering the target monitor, flip-discard swapchain,
-`Scaling = NONE`, waitable object with **max frame latency = 1**. The present thread blocks on
-the waitable object each tick, which is the pacing source (optionally capped further by the
-FPS limiter). HDR: when the capture texture is `R16G16B16A16_FLOAT` and the monitor reports
-HDR, the swapchain is created float16 and tagged `RGB_FULL_G2084_NONE_P2020` when accepted.
+### 5. Pacing — `src/core/PacerMath.h`
+When real frame *k* arrives, the segment *k-1 → k* is presented as *M* outputs: output *i*
+(1..M) at `a_k + (i-1)·S/M` with interpolation position `t = i/M`; output *M* is the real frame
+*k*. *S* is the smoothed source interval (EMA, discontinuities such as pauses are detected and
+shown as real frames, never interpolated across). Modes:
+
+* **Fixed xM** (M = 2..8): the schedule above.
+* **Adaptive**: the display clock drives presents (one per refresh, or per 1/target with VRR),
+  `t = (now − a_k)/S + 1/M_eff`, `M_eff = target_Hz · S`.
+* **Predictive**: the real frame is shown on arrival, later outputs extrapolate (`t ∈ (1, 1.5]`).
+* **Off**: each real frame is presented once, as soon as it arrives.
+
+Late present opportunities skip steps rather than queueing them, so a slow frame never causes a
+burst of catch-up presents.
+
+### 6. Presentation — `src/gfx/Presenter.cpp`
+Borderless `WS_POPUP` window covering the target monitor: topmost, **click-through**
+(`WS_EX_LAYERED | WS_EX_TRANSPARENT`, `HTTRANSPARENT`) and **excluded from screen capture**
+(`WDA_EXCLUDEFROMCAPTURE`, so Desktop Duplication never sees FlowScale's own output). Flip-
+discard RGBA8 swapchain, waitable object with **max frame latency = 1**, `ALLOW_TEARING` when
+the system supports it (VRR switch). Each present clears the back buffer and copies the scaled
+image into the output rectangle (Fit / Stretch / Integer / Custom, `src/core/ScaleMath.h`).
+HDR is not implemented yet (SDR pipeline); see ROADMAP Phase 2.
 
 ## Threading model
 
 | Thread | Owns | Never touches |
 |---|---|---|
-| UI thread | Win32 window, hotkeys, profiles | D3D11 |
-| Capture (threadpool) | Frame surface ref + timestamp | D3D11 calls |
-| Present | Immediate context, swapchain, all passes | Win32 message pump |
+| UI thread | Win32 windows (main + presenter), hotkeys, profiles; creates GPU resources in `Engine::Start` before the present thread exists | the immediate context while running |
+| Capture (WGC threadpool) | Newest frame reference + QPC timestamp; signals an event | the immediate context |
+| Present | Immediate context, swapchain, all passes, GPU timers, stats rings | Win32 message pump |
 
-Communication is: atomic settings snapshot (UI → present), mutex-guarded 2-slot frame inbox
-(capture → present), and `std::stop_token` for shutdown. There is exactly **one** in-flight
-frame between capture and present: latency is bounded by ~1 source frame + 1 display tick.
+Communication: versioned settings snapshot under a mutex (UI → present), a one-slot "newest
+frame" inbox plus an auto-reset event (capture → present), a published HudState under a mutex
+(present → UI/HUD), a posted `kMsgEngineExited` when the loop ends on its own, and
+`std::stop_token` for shutdown. The device has D3D11 multithread protection enabled because WGC
+uses it from its threadpool.
 
-## Latency budget (HUD-verified)
+## Latency (measured, not estimated)
 
 ```
-game renders ──► compositor ──► capture arrives ──► present thread ticks ──► scanout
-                                t_arrive            ≤ 1 tick later          + queue
+game renders ──► compositor ──► capture arrives ──► present thread ──► scanout
+                                t_arrive (QPC)      submit (QPC)
 ```
 
-The HUD measures `present submitted − frame arrived` for the real frame currently on screen
-(p50 / p95 over a 2 s window). Typical budget: 60 Hz source, 120 Hz display, x2 mode →
-8–12 ms. The **predictive motion** option extrapolates up to `t = 1.5` between real frames
-(lowest latency, slightly higher ghosting risk on cut scenes).
+The HUD reports `present submitted − arrival of the newest real frame used` as p50/p95, plus
+GPU time per presented frame and per optical-flow pass from D3D11 timestamp queries. By
+construction, interpolation adds `(M-1)/M` of a source interval (x2 at 60 fps: ≈ 8.3 ms) on top
+of capture and display latency; predictive mode adds none. Real end-to-end numbers will be
+recorded in PROGRESS.md once measured on hardware.
 
 ## Why per-window capture + topmost window
 

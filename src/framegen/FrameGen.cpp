@@ -28,8 +28,8 @@ void FrameGen::BuildYChain(YChain& y) {
         ThrowIfFailed(dev_->Dev()->CreateUnorderedAccessView(tex, &ud, uav.GetAddressOf()), "fg uav");
     };
 
-    makeTex(w_, h_, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE, y.rgba);
-    makeSrv(y.rgba.Get(), DXGI_FORMAT_B8G8R8A8_UNORM, y.rgbaSrv);
+    makeTex(w_, h_, fmt_, D3D11_BIND_SHADER_RESOURCE, y.rgba);
+    makeSrv(y.rgba.Get(), fmt_, y.rgbaSrv);
 
     const UINT lumaBind = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
     makeTex(w_, h_, DXGI_FORMAT_R8_UNORM, lumaBind, y.full);
@@ -113,64 +113,66 @@ void FrameGen::RecomputeFlow() {
     ctx->CSSetShader(nullptr, nullptr, 0);
 }
 
-bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, FgQuality q, float artifactSup) {
-    dev_ = &dev;
-    w_ = srcW; h_ = srcH;
+bool FrameGen::AllocFlow() {
     gw_ = std::max(1u, (w_ + gridStep_ - 1) / gridStep_);
     gh_ = std::max(1u, (h_ + gridStep_ - 1) / gridStep_);
-
-    const std::wstring dir = FgShaderDir();
-    if (!toY_.Compile(dev.Dev(), dir + L"\\rgba_to_y.hlsl"))     return false;
-    if (!down2x_.Compile(dev.Dev(), dir + L"\\downsample2x.hlsl")) return false;
-    if (!coarse_.Compile(dev.Dev(), dir + L"\\flow_coarse.hlsl")) return false;
-    if (!refine_.Compile(dev.Dev(), dir + L"\\flow_refine.hlsl")) return false;
-    if (!blend_.Compile(dev.Dev(), dir + L"\\warp_blend.hlsl"))   return false;
-
-    cb_        = dev.CreateConstantBuffer(sizeof(FgCb));
-    samPoint_  = dev.CreateSampler(false);
-    samLinear_ = dev.CreateSampler(true);
-
-    BuildYChain(a_);
-    BuildYChain(b_);
-
     auto mkFlow = [&](CPtr<ID3D11Texture2D>& tex, CPtr<ID3D11ShaderResourceView>& srv,
                       CPtr<ID3D11UnorderedAccessView>& uav) {
         D3D11_TEXTURE2D_DESC td{};
         td.Width = gw_; td.Height = gh_; td.MipLevels = 1; td.ArraySize = 1;
         td.Format = DXGI_FORMAT_R16G16_FLOAT; td.SampleDesc.Count = 1;
         td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-        ThrowIfFailed(dev.Dev()->CreateTexture2D(&td, nullptr, tex.GetAddressOf()), "flow tex");
-        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-        sd.Format = DXGI_FORMAT_R16G16_FLOAT; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-        sd.Texture2D.MipLevels = 1;
-        D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
-        ud.Format = DXGI_FORMAT_R16G16_FLOAT; ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-        ThrowIfFailed(dev.Dev()->CreateShaderResourceView(tex.Get(), &sd, srv.GetAddressOf()), "flow srv");
-        ThrowIfFailed(dev.Dev()->CreateUnorderedAccessView(tex.Get(), &ud, uav.GetAddressOf()), "flow uav");
+        if (FAILED(dev_->Dev()->CreateTexture2D(&td, nullptr, tex.ReleaseAndGetAddressOf()))) return false;
+        if (FAILED(dev_->Dev()->CreateShaderResourceView(tex.Get(), nullptr, srv.ReleaseAndGetAddressOf()))) return false;
+        return SUCCEEDED(dev_->Dev()->CreateUnorderedAccessView(tex.Get(), nullptr, uav.ReleaseAndGetAddressOf()));
     };
-    mkFlow(flowA_, flowASrv_, flowAUav_);
-    mkFlow(flowB_, flowBSrv_, flowBUav_);
-
-    // Generated output at source resolution (the scaler chain scales it after).
-    D3D11_TEXTURE2D_DESC od{};
-    od.Width = w_; od.Height = h_; od.MipLevels = 1; od.ArraySize = 1;
-    od.Format = DXGI_FORMAT_B8G8R8A8_UNORM; od.SampleDesc.Count = 1;
-    od.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-    ThrowIfFailed(dev.Dev()->CreateTexture2D(&od, nullptr, out_.GetAddressOf()), "fg out tex");
-    {
-        D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
-        ud.Format = DXGI_FORMAT_B8G8R8A8_UNORM; ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-        ThrowIfFailed(dev.Dev()->CreateUnorderedAccessView(out_.Get(), &ud,
-                                                          outUav_.GetAddressOf()), "fg out uav");
+    if (!mkFlow(flowA_, flowASrv_, flowAUav_) || !mkFlow(flowB_, flowBSrv_, flowBUav_)) {
+        LOGE("FrameGen: flow texture allocation failed (%ux%u)", gw_, gh_);
+        return false;
     }
-
-    hasPrev_ = hasCur_ = false;
-    ApplySettings(q, artifactSup);
-    LOGI("FrameGen ready (%ux%u, flow grid %ux%u)", w_, h_, gw_, gh_);
+    allocStep_ = gridStep_;
+    hasPrev_ = false;                        // the flow field must be recomputed
+    ++generation_;
     return true;
 }
 
-void FrameGen::ApplySettings(FgQuality q, float artifactSup) {
+bool FrameGen::Init(Device& dev, uint32_t srcW, uint32_t srcH, DXGI_FORMAT srcFmt,
+                    FgQuality q, float artifactSup) {
+    Shutdown();
+    dev_ = &dev;
+    w_ = srcW; h_ = srcH; fmt_ = srcFmt;
+    try {
+        const std::wstring dir = FgShaderDir();
+        if (!toY_.Compile(dev.Dev(), dir + L"\\rgba_to_y.hlsl"))     return false;
+        if (!down2x_.Compile(dev.Dev(), dir + L"\\downsample2x.hlsl")) return false;
+        if (!coarse_.Compile(dev.Dev(), dir + L"\\flow_coarse.hlsl")) return false;
+        if (!refine_.Compile(dev.Dev(), dir + L"\\flow_refine.hlsl")) return false;
+        if (!blend_.Compile(dev.Dev(), dir + L"\\warp_blend.hlsl"))   return false;
+
+        cb_        = dev.CreateConstantBuffer(sizeof(FgCb));
+        samPoint_  = dev.CreateSampler(false);
+        samLinear_ = dev.CreateSampler(true);
+
+        BuildYChain(a_);
+        BuildYChain(b_);
+
+        // Generated output at source resolution (the scaler chain scales it after).
+        out_ = dev.CreateTexture(w_, h_, kOutFormat, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+        ThrowIfFailed(dev.Dev()->CreateUnorderedAccessView(out_.Get(), nullptr, outUav_.GetAddressOf()), "fg out uav");
+    } catch (const std::exception& e) {
+        LOGE("FrameGen init failed: %s", e.what());
+        Shutdown();
+        return false;
+    }
+
+    hasPrev_ = hasCur_ = false;
+    allocStep_ = 0;
+    if (!ApplySettings(q, artifactSup)) { Shutdown(); return false; }
+    LOGI("FrameGen ready (%ux%u, flow grid %ux%u, step %d)", w_, h_, gw_, gh_, gridStep_);
+    return true;
+}
+
+bool FrameGen::ApplySettings(FgQuality q, float artifactSup) {
     switch (q) {
     case FgQuality::Performance:
         coarseR_ = 10; refineR_ = 0; useRefine_ = false; gridStep_ = 16; break;
@@ -182,6 +184,9 @@ void FrameGen::ApplySettings(FgQuality q, float artifactSup) {
     // Artifact suppression slider: stronger = smaller flow clamp + harder occlusion falloff.
     clampFrac_ = 0.04f + 0.16f * (1.0f - std::clamp(artifactSup, 0.0f, 1.0f));
     kOcc_ = 8.0f + 12.0f * std::clamp(artifactSup, 0.0f, 1.0f);
+    // Grid step changes the flow-field size: re-allocate (history must re-arm).
+    if (dev_ && gridStep_ != allocStep_) return AllocFlow();
+    return true;
 }
 
 void FrameGen::OnNewRealFrame(ID3D11Texture2D* rgba) {
@@ -232,6 +237,7 @@ void FrameGen::Shutdown() {
     out_.Reset(); outUav_.Reset(); cb_.Reset(); samPoint_.Reset(); samLinear_.Reset();
     dev_ = nullptr;
     w_ = h_ = gw_ = gh_ = 0;
+    allocStep_ = 0;
     hasPrev_ = hasCur_ = false;
 }
 

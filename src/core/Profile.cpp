@@ -20,17 +20,26 @@ void ProfileStore::Load() {
     std::ifstream f{ std::filesystem::path(FilePath()) };
     if (!f) return;
 
-    json j = json::parse(f, nullptr, false);
+    json j = json::parse(f, nullptr, /*allow_exceptions*/ false);
     if (j.is_discarded() || !j.is_array()) return;
 
+    // Untrusted file: every field is type-checked; a bad entry is skipped,
+    // never thrown (nlohmann's get<>() throws on type mismatch).
+    auto str = [](const json& e, const char* k) -> std::wstring {
+        const auto it = e.find(k);
+        return (it != e.end() && it->is_string()) ? Utf8ToWide(it->get<std::string>()) : std::wstring{};
+    };
     for (const auto& e : j) {
+        if (!e.is_object()) continue;
         Profile p;
-        if (!e.contains("name")) continue;
-        p.name = Utf8ToWide(e["name"].get<std::string>());
-        if (e.contains("matchExe"))   p.matchExe   = Utf8ToWide(e["matchExe"].get<std::string>());
-        if (e.contains("matchTitle")) p.matchTitle = Utf8ToWide(e["matchTitle"].get<std::string>());
-        if (e.contains("settings"))   p.settings.FromJson(e["settings"].dump());
+        p.name = str(e, "name");
+        if (p.name.empty() || p.name.size() > 128) continue;
+        p.matchExe   = str(e, "matchExe");
+        p.matchTitle = str(e, "matchTitle");
+        if (const auto it = e.find("settings"); it != e.end() && it->is_object())
+            p.settings.FromJson(it->dump());
         profiles_.push_back(std::move(p));
+        if (profiles_.size() >= 512) break;
     }
     LOGI("Loaded %zu profiles", profiles_.size());
 }
@@ -45,9 +54,18 @@ bool ProfileStore::Save() const {
             { "settings",  json::parse(p.settings.ToJson(), nullptr, false) },
         });
     }
-    std::ofstream f{ std::filesystem::path(FilePath()), std::ios::trunc };
-    if (!f) { LOGE("Cannot write profiles.json"); return false; }
-    f << j.dump(2);
+    // Write-then-rename so a crash mid-write never corrupts the store.
+    const std::filesystem::path dst(FilePath());
+    std::filesystem::path tmp = dst; tmp += L".tmp";
+    {
+        std::ofstream f{ tmp, std::ios::trunc | std::ios::binary };
+        if (!f) { LOGE("Cannot write profiles.json"); return false; }
+        f << j.dump(2);
+        if (!f.good()) { LOGE("Write to profiles.json failed"); return false; }
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, dst, ec);
+    if (ec) { LOGE("Cannot replace profiles.json: %s", ec.message().c_str()); return false; }
     return true;
 }
 

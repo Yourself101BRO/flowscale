@@ -1,7 +1,7 @@
 # User shaders — write a scaler in 30 lines
 
 Any `.hlsl` compute shader dropped into `bin/shaders/user/` becomes selectable in the UI and
-hot-reloads on **F5** while FlowScale is running. Shipped algorithms are just shaders that
+reloads on **Ctrl+Alt+F5** while FlowScale is running. Shipped algorithms are just shaders that
 follow the same contract.
 
 ## The contract
@@ -48,6 +48,7 @@ Rules:
 
 ## Hot reload details
 
-F5 re-scans the folder, recompiles files whose mtime changed, and swaps the pipeline without
-dropping the capture session. Compile failures keep the last good shader and surface the
-compiler log in the status bar.
+REFRESH (in the TARGET panel) re-scans `shaders\user` and lists new files in the Algorithm
+box as "User: name.hlsl". Ctrl+Alt+F5 recompiles the selected shader if its file changed and
+swaps it in without dropping the capture session. Compile failures keep the last good shader
+and are written to `%LOCALAPPDATA%\FlowScale\flowscale.log`.

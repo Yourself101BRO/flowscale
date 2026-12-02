@@ -37,7 +37,9 @@ public:
     void Reset() noexcept { InternalRelease(); }
 
     T* operator->() const noexcept { return ptr_; }
-    operator T*() const noexcept { return ptr_; }   // real WRL: implicit raw-pointer conversion
+    // NOTE: real WRL ComPtr has NO implicit conversion to T* (MSVC C2664 when a
+    // ComPtr is passed where a raw pointer is expected). Do not add one here, or
+    // the stub syntax check passes code that MSVC rejects.
     explicit operator bool() const noexcept { return ptr_ != nullptr; }
 
     // Real WRL surface: As / AsIID / CopyTo (ComPtr is NOT an IUnknown —

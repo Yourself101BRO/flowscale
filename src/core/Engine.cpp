@@ -1,14 +1,18 @@
 #include "core/Engine.h"
-#include "capture/DDACapture.h"
-#include "capture/WGCCapture.h"
 #include "util/Common.h"
 #include "util/Log.h"
 #include "util/Timer.h"
+#include <algorithm>
+#include <cmath>
 #include <dwmapi.h>
 #include <psapi.h>
 
 #pragma comment(lib, "psapi.lib")
 #pragma comment(lib, "dwmapi.lib")
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
 
 namespace fs {
 
@@ -38,13 +42,11 @@ std::vector<TargetWindow> Engine::EnumerateTargets() {
     EnumWindows([](HWND h, LPARAM lp) -> BOOL {
         auto* list = reinterpret_cast<std::vector<TargetWindow>*>(lp);
         if (!IsWindowVisible(h)) return TRUE;
-        // Never offer our own window as a scaling target.
         DWORD pid = 0;
         GetWindowThreadProcessId(h, &pid);
-        if (pid == GetCurrentProcessId()) return TRUE;
+        if (pid == GetCurrentProcessId()) return TRUE;   // never offer our own windows
         if (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
-        // Skip cloaked UWP ghosts.
-        BOOL cloaked = FALSE;
+        BOOL cloaked = FALSE;                            // skip cloaked UWP ghosts
         if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
             return TRUE;
         wchar_t title[256]{};
@@ -57,60 +59,55 @@ std::vector<TargetWindow> Engine::EnumerateTargets() {
     std::sort(out.begin(), out.end(), [](const TargetWindow& a, const TargetWindow& b) {
         return a.title < b.title;
     });
+    // Whole-desktop target (Desktop Duplication / WGC monitor capture).
+    out.push_back({ GetShellWindow(), L"Entire monitor (desktop)", L"" });
     return out;
 }
 
 // --------------------------------------------------------------- lifecycle ----
-bool Engine::Start(HWND target, const Settings& s) {
+bool Engine::Start(HWND target, const Settings& s, HWND notify) {
     if (running_) return true;
-    if (!dev_.IsValid() && !dev_.Init(false)) return false;
-    settings_ = s;
+    startError_.clear();
+    { std::lock_guard<std::mutex> g(exitMtx_); exitReason_.clear(); }
+    notify_ = notify;
+    if (!IsWindow(target)) { startError_ = L"target window no longer exists"; return false; }
 
-    // 1) Capture backend.
-    capture_ = CreateCapture(dev_, target);
-    if (!capture_) {
-        // Desktop/monitor target or WGC unavailable -> Desktop Duplication.
-        capture_ = std::make_unique<DDACapture>();
-    }
-    if (!capture_->Start(dev_, target)) { LOGE("capture start failed"); capture_.reset(); return false; }
-    capture_->onFrame = [this](ID3D11Texture2D* surf, double t) {
-        // Threadpool thread: record arrival only; the present thread pulls the surface.
-        UNREFERENCED_PARAMETER(surf); UNREFERENCED_PARAMETER(t);
-    };
-    capW_ = capture_->Width(); capH_ = capture_->Height();
-    if (!capW_ || !capH_) { LOGE("capture reported empty size"); Stop(); return false; }
+    try {
+        if (!dev_.IsValid() || dev_.Lost()) {
+            dev_ = Device{};
+            if (!dev_.Init(false)) { startError_ = L"no Direct3D 11 GPU device"; return false; }
+        }
+        { std::lock_guard<std::mutex> g(settingsMtx_); settings_ = s; }
 
-    // 2) Presenter on the target's monitor.
-    HMONITOR mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
-    if (!presenter_.Init(dev_, mon, /*tryHdr*/ false)) { Stop(); return false; }
-    presenter_.SetHud(&hud_);
-    if (!hud_.Init(dev_, presenter_.Width(), presenter_.Height(), DXGI_FORMAT_B8G8R8A8_UNORM))
-        LOGW("HUD init failed; continuing without overlay");
+        capture_ = CreateCapture(dev_, target);
+        if (!capture_) { startError_ = L"could not capture this window"; return false; }
 
-    // 3) Real-frame + final textures.
-    realTex_ = dev_.CreateTexture(capW_, capH_, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_SHADER_RESOURCE);
-    finalTex_ = dev_.CreateTexture(presenter_.Width(), presenter_.Height(),
-                                   DXGI_FORMAT_B8G8R8A8_UNORM,
-                                   D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS);
+        HMONITOR mon = MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST);
+        if (!presenter_.Init(dev_, mon)) { startError_ = L"could not create the output window"; Stop(); return false; }
+        presenter_.SetHud(&hud_);
+        if (!hud_.Init(dev_, presenter_.Width(), presenter_.Height(), Presenter::kFormat))
+            LOGW("HUD init failed; continuing without overlay");
 
-    // 4) Scaler + (optional) frame gen.
-    if (!scaler_.Init(dev_, settings_, capW_, capH_, presenter_.Width(), presenter_.Height(),
-                      DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM)) {
-        LOGE("scaler init failed: %ls", scaler_.StatusText().c_str());
-        Stop(); return false;
-    }
-    if (settings_.fgMode != FgMode::Off && !EnsureFrameGen(settings_)) {
-        LOGE("framegen init failed; running without FG");
+        if (!AllocateForSource(s)) { startError_ = L"scaler: " + scaler_.StatusText(); Stop(); return false; }
+        if (!gpuFrame_.Init(dev_.Dev()) || !gpuFlow_.Init(dev_.Dev()))
+            LOGW("GPU timestamp queries unavailable; GPU time not reported");
+    } catch (const std::exception& e) {
+        LOGE("Engine start failed: %s", e.what());
+        startError_ = L"start failed: " + Utf8ToWide(e.what());
+        Stop();
+        return false;
     }
 
-    // 5) Pacer + present thread.
-    { std::lock_guard<std::mutex> g(settingsMtx_); pacer_ = PacerMath(s.predictive ? 1.5 : 1.0); }
+    pacer_ = FramePacer{};
+    fgGeneration_ = fgReady_ ? frameGen_.Generation() : 0;
+    ConfigurePacer(s);
     stats.Reset();
     running_ = true;
     presentThread_ = std::jthread([this](std::stop_token st) { PresentLoop(st); });
 
-    LOGI("Engine started: %ux%u -> %ux%u, FG=%d", capW_, capH_,
-         presenter_.Width(), presenter_.Height(), int(settings_.fgMode != FgMode::Off));
+    LOGI("Engine started on %ls: %ux%u -> %ux%u at (%u,%u), FG=%ls",
+         dev_.AdapterName().c_str(), capW_, capH_, outRect_.w, outRect_.h, outRect_.x, outRect_.y,
+         s.FgLabel().c_str());
     return true;
 }
 
@@ -121,23 +118,31 @@ void Engine::Stop() {
     }
     running_ = false;
     frameGen_.Shutdown();
+    fgReady_ = false;
     scaler_.Shutdown();
     hud_.Shutdown();
-    presenter_.Shutdown();
+    presenter_.Shutdown();              // UI thread: destroys the presenter window
     if (capture_) { capture_->Stop(); capture_.reset(); }
-    realTex_.Reset(); finalTex_.Reset();
+    realTex_.Reset();
+    capW_ = capH_ = 0;
     LOGI("Engine stopped");
 }
 
-bool Engine::TargetClosed() const {
-    if (auto* wgc = dynamic_cast<WGCCapture*>(capture_.get())) return wgc->TargetClosed();
-    return false;
+std::wstring Engine::ExitReason() const {
+    std::lock_guard<std::mutex> g(exitMtx_);
+    return exitReason_;
+}
+
+void Engine::ExitLoop(const std::wstring& why) {
+    { std::lock_guard<std::mutex> g(exitMtx_); exitReason_ = why; }
+    LOGI("present loop exits: %ls", why.c_str());
+    if (notify_) PostMessageW(notify_, kMsgEngineExited, 0, 0);
 }
 
 void Engine::ApplySettings(const Settings& s) {
     std::lock_guard<std::mutex> g(settingsMtx_);
     settings_ = s;
-    pacer_ = PacerMath(s.predictive ? 1.5 : 1.0);
+    settingsVersion_.fetch_add(1, std::memory_order_release);
 }
 
 Settings Engine::CurrentSettings() const {
@@ -145,121 +150,191 @@ Settings Engine::CurrentSettings() const {
     return settings_;
 }
 
-TickDecision Engine::TickPacer(double now) {
-    std::lock_guard<std::mutex> g(settingsMtx_);
-    return pacer_.Tick(now);
-}
-
-double Engine::pacerLatestArrival() {
-    std::lock_guard<std::mutex> g(settingsMtx_);
-    return pacer_.LatestArrival();
-}
-
-// ------------------------------------------------------------ framegen mgmt ----
-bool Engine::EnsureFrameGen(const Settings& s) {
-    if (s.fgMode == FgMode::Off) return false;
-    if (frameGen_.Width() == capW_ && frameGen_.Height() == capH_ && frameGen_.Ready())
-        return true;
-    if (frameGen_.Width() != 0 && (frameGen_.Width() != capW_ || frameGen_.Height() != capH_))
-        frameGen_.Shutdown();
-    if (frameGen_.Width() == 0) {
-        if (!frameGen_.Init(dev_, capW_, capH_, s.fgQuality, s.artifactSuppression)) return false;
+// ------------------------------------------------------- source allocation ----
+bool Engine::AllocateForSource(const Settings& s) {
+    capW_ = capture_->Width(); capH_ = capture_->Height(); capFmt_ = capture_->Format();
+    if (!capW_ || !capH_) return false;
+    realTex_ = dev_.CreateTexture(capW_, capH_, capFmt_, D3D11_BIND_SHADER_RESOURCE);
+    outRect_ = ComputeOutputRect(capW_, capH_, presenter_.Width(), presenter_.Height(),
+                                 int(s.scaleMode), s.scaleFactor);
+    if (!scaler_.Init(dev_, s, capW_, capH_, outRect_.w, outRect_.h)) {
+        LOGE("scaler init failed: %ls", scaler_.StatusText().c_str());
+        return false;
     }
-    frameGen_.ApplySettings(s.fgQuality, s.artifactSuppression);
+    fgReady_ = false;
+    frameGen_.Shutdown();
+    if (s.fgMode != FgMode::Off) {
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression);
+        if (!fgReady_) LOGE("frame generation init failed; running without FG");
+    }
+    LOGI("source %ux%u fmt %d -> output %ux%u", capW_, capH_, int(capFmt_), outRect_.w, outRect_.h);
     return true;
 }
 
-// ------------------------------------------------------------- present loop ----
-void Engine::PresentLoop(std::stop_token st) {
-    const double minInterval = settings_.fpsCap > 0 ? 1.0 / settings_.fpsCap : 0.0;
-    double lastRealArrival = 0.0;
-    double lastStatUpdate = 0.0;
-    uint32_t presents = 0, gens = 0;
-
-    while (!st.stop_requested()) {
-        const double now = presenter_.WaitTick(minInterval);
-
-        // --- drain the newest capture frame -------------------------------
-        bool newReal = false;
-        if (auto* wgc = dynamic_cast<WGCCapture*>(capture_.get())) {
-            double tArr = 0.0;
-            CPtr<ID3D11Texture2D> surf = wgc->TakePendingSurface(&tArr);
-            if (surf) {
-                dev_.Ctx()->CopyResource(realTex_.Get(), surf.Get());
-                lastRealArrival = tArr;
-                newReal = true;
-            }
-        } else if (capture_ && capture_->IsMonitor()) {
-            if (capture_->PollFrame(realTex_.Get())) {
-                lastRealArrival = Timer::Now();
-                newReal = true;
-            }
-        }
-
-        const Settings s = [this] { std::lock_guard<std::mutex> g(settingsMtx_); return settings_; }();
-
-        if (newReal) {
-            { std::lock_guard<std::mutex> g(settingsMtx_); pacer_.OnSourceFrame(lastRealArrival); }
-            stats.OnSourceFrame(lastRealArrival);
-            if (s.fgMode != FgMode::Off) {
-                ApplyLive(s);
-                if (EnsureFrameGen(s)) frameGen_.OnNewRealFrame(realTex_.Get());
-            }
-        }
-
-        // --- decide what this display tick shows ---------------------------
-        const TickDecision d = TickPacer(now);
-        ID3D11Texture2D* frame = nullptr;
-        if (d.kind == TickDecision::Kind::Real) {
-            frame = realTex_.Get();
-        } else if (d.kind == TickDecision::Kind::Generated) {
-            if (s.fgMode != FgMode::Off && frameGen_.Ready()) {
-                frame = frameGen_.Generate(d.t);
-                ++gens;
-            } else {
-                frame = realTex_.Get();     // hold last real while FG warms up
-            }
-        } else if (pacerLatestArrival() > 0.0) {
-            frame = realTex_.Get();         // single-frame hold (first ticks)
-        }
-        if (!frame) continue;
-
-        // --- scale + present -----------------------------------------------
-        scaler_.Process(frame, finalTex_.Get());
-        const double submit = Timer::Now();
-        if (lastRealArrival > 0.0) stats.OnFrameLatency(submit - lastRealArrival);
-        stats.OnPresent(submit);
-        ++presents;
-
-        if (s.showHud) {
-            HudState hud = stats.Snapshot();
-            hud.algoLabel  = Settings::AlgoName(s.algo);
-            hud.fgLabel    = Settings::FgModeName(s.fgMode);
-            presenter_.Present(frame, true, &hud);
-        } else {
-            presenter_.Present(frame, true, nullptr);
-        }
-
-        // --- ~1 Hz stats update ---------------------------------------------
-        if (now - lastStatUpdate >= 1.0) {
-            double span = 0.0;
-            { std::lock_guard<std::mutex> g(settingsMtx_); span = pacer_.SegmentSpan(); }
-            stats.SetSrcFps(span > 1e-3 ? float(1.0 / span) : 0.f);
-            stats.SetOutFps(float(presents));
-            presents = 0; gens = 0;
-            lastStatUpdate = now;
-            if (TargetClosed()) {
-                LOGI("target closed; present loop exits (UI thread will finalize)");
-                break;   // never Stop() from this thread: it would join itself
-            }
-        }
-    }
+void Engine::ConfigurePacer(const Settings& s) {
+    PacerConfig c;
+    const bool fg = s.fgMode != FgMode::Off && fgReady_;
+    c.mode = !fg ? PacerConfig::Mode::Off
+           : s.fgMode == FgMode::Adaptive ? PacerConfig::Mode::Adaptive : PacerConfig::Mode::Fixed;
+    c.multiplier = s.fgMultiplier;
+    c.targetHz = s.fpsCap > 0 ? double(s.fpsCap) : presenter_.RefreshHz();
+    c.extrapolate = s.predictive;
+    c.maxExtrapolation = 0.5;
+    pacer_.Configure(c);
 }
 
-// Keeps the scaler chain in sync with settings changes (algorithm, sharpening...).
+// FrameGen lost its history (enabled, re-initialised, flow re-allocated): the
+// pacer must not schedule interpolated outputs until two new frames arrived,
+// otherwise "generated" slots would show duplicates of the real frame.
+void Engine::SyncPacerWithFrameGen(const Settings& s) {
+    const uint32_t g = fgReady_ ? frameGen_.Generation() : 0;
+    if (g != fgGeneration_) {
+        fgGeneration_ = g;
+        pacer_.Reset();
+    }
+    ConfigurePacer(s);
+}
+
+// Present thread: keeps scaler/FG/pacer in sync with the settings snapshot.
 void Engine::ApplyLive(const Settings& s) {
-    scaler_.ApplySettings(dev_, s, capW_, capH_, presenter_.Width(), presenter_.Height());
-    if (s.algo == ScaleAlgo::UserShader) scaler_.HotReloadUserShader(dev_.Dev());
+    const OutRect r = ComputeOutputRect(capW_, capH_, presenter_.Width(), presenter_.Height(),
+                                        int(s.scaleMode), s.scaleFactor);
+    outRect_ = r;
+    if (!scaler_.ApplySettings(dev_, s, capW_, capH_, r.w, r.h))
+        LOGW("scaler settings rejected: %ls", scaler_.StatusText().c_str());
+
+    if (s.fgMode == FgMode::Off) {
+        if (fgReady_) { frameGen_.Shutdown(); fgReady_ = false; }
+    } else if (!fgReady_) {
+        fgReady_ = frameGen_.Init(dev_, capW_, capH_, capFmt_, s.fgQuality, s.artifactSuppression);
+    } else if (!frameGen_.ApplySettings(s.fgQuality, s.artifactSuppression)) {
+        frameGen_.Shutdown(); fgReady_ = false;
+    }
+    SyncPacerWithFrameGen(s);
+}
+
+// ------------------------------------------------------------- present loop ----
+// Sleeps until `deadline` (Timer::Now() seconds; +inf = none), a new capture
+// frame is signaled, or a short safety timeout. Polled backends (DDA) wake
+// every ~1 ms to poll.
+void Engine::WaitForWork(double deadline, bool polled) {
+    HANDLE hs[2]; DWORD n = 0;
+    if (HANDLE ev = capture_->FrameEvent()) hs[n++] = ev;
+    const double now = Timer::Now();
+    double wait = std::isfinite(deadline) ? deadline - now : (polled ? 0.001 : 0.050);
+    if (polled) wait = std::min(wait, 0.001);
+    if (wait <= 0.0) return;
+    wait = std::min(wait, 0.100);
+    if (timer_) {
+        LARGE_INTEGER due;
+        due.QuadPart = -static_cast<LONGLONG>(wait * 1e7);   // relative, 100 ns units
+        if (SetWaitableTimerEx(timer_, &due, 0, nullptr, nullptr, nullptr, 0)) {
+            hs[n++] = timer_;
+            WaitForMultipleObjects(n, hs, FALSE, 200);
+            return;
+        }
+    }
+    if (n) WaitForMultipleObjects(n, hs, FALSE, DWORD(std::ceil(wait * 1000.0)));
+    else   Sleep(DWORD(std::max(1.0, wait * 1000.0)));
+}
+
+void Engine::PresentLoop(std::stop_token st) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (!timer_) timer_ = CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS);
+
+    Settings s = CurrentSettings();
+    uint64_t seenVersion = settingsVersion_.load(std::memory_order_acquire);
+    ID3D11DeviceContext* ctx = dev_.Ctx();
+    const bool polled = capture_->FrameEvent() == nullptr;
+    double lastPresent = 0.0, lastRealArrival = 0.0;
+    std::wstring exitWhy;
+
+    try {
+        while (!st.stop_requested()) {
+            // --- settings / shader reload ------------------------------------
+            const uint64_t v = settingsVersion_.load(std::memory_order_acquire);
+            if (v != seenVersion) { seenVersion = v; s = CurrentSettings(); ApplyLive(s); }
+            if (shaderReload_.exchange(false)) scaler_.ReloadUserShader();
+
+            if (capture_->Closed()) { exitWhy = L"target closed"; break; }
+
+            // --- source size/format change (window resized) ---------------------
+            if (capture_->Width() != capW_ || capture_->Height() != capH_ || capture_->Format() != capFmt_) {
+                if (!capture_->Width() || !capture_->Height()) { WaitForWork(FramePacer::kInf, polled); continue; }
+                if (!AllocateForSource(s)) { exitWhy = L"could not re-allocate for new source size"; break; }
+                pacer_.Reset();
+                SyncPacerWithFrameGen(s);
+            }
+
+            // --- wait for the next thing to do ---------------------------------
+            const bool fgOn = fgReady_ && s.fgMode != FgMode::Off;
+            const bool tearing = s.allowTearing && dev_.TearingSupported();
+            double deadline = pacer_.NextDeadline();
+            if (std::isfinite(deadline)) {
+                if (fgOn && s.fgMode == FgMode::Adaptive) {
+                    // Display-driven: one output per refresh (vsync throttles below),
+                    // or per 1/target with tearing/VRR.
+                    const double period = 1.0 / std::max(1.0, s.fpsCap > 0 ? double(s.fpsCap) : presenter_.RefreshHz());
+                    deadline = std::max(deadline, lastPresent + (tearing ? period : 0.5 * period));
+                } else if (s.fpsCap > 0) {
+                    deadline = std::max(deadline, lastPresent + 1.0 / double(s.fpsCap));
+                }
+            }
+            WaitForWork(deadline, polled);
+
+            // --- newest capture frame ----------------------------------------------
+            double arrival = 0.0;
+            if (capture_->AcquireLatest(ctx, realTex_.Get(), &arrival)) {
+                lastRealArrival = arrival;
+                pacer_.OnSourceFrame(arrival);
+                stats.OnSourceFrame(arrival);
+                if (fgOn) {
+                    gpuFlow_.Begin(ctx);
+                    frameGen_.OnNewRealFrame(realTex_.Get());
+                    gpuFlow_.End(ctx);
+                }
+            }
+
+            // Only block on the swap chain when a present will follow: every wait
+            // consumes one frame-latency slot that only Present() gives back.
+            if (!pacer_.Due(Timer::Now())) continue;                 // woke early, nothing due
+            presenter_.WaitSwapchain(tearing ? 4 : 50);
+            const double now = Timer::Now();
+
+            const TickDecision d = pacer_.Tick(now);                  // Due(now) still holds: time only grew
+            if (d.kind == TickDecision::Kind::Skip) continue;
+
+            ID3D11Texture2D* frame = realTex_.Get();
+            const bool generated = d.kind == TickDecision::Kind::Generated && fgOn && frameGen_.Ready();
+            if (generated) frame = frameGen_.Generate(d.t);
+
+            gpuFrame_.Begin(ctx);
+            scaler_.Process(frame);
+            HudState hud;
+            if (s.showHud) hud = stats.Snapshot();
+            const auto res = presenter_.Present(scaler_.Output(), outRect_, tearing,
+                                                s.showHud ? &hud : nullptr);
+            gpuFrame_.End(ctx);
+            if (res == Presenter::Result::DeviceLost) { exitWhy = L"GPU device lost (driver reset)"; break; }
+
+            const double submit = Timer::Now();
+            lastPresent = submit;
+            if (lastRealArrival > 0.0) stats.OnFrameLatency(submit - lastRealArrival);
+            stats.OnPresent(submit, generated);
+
+            double ms = 0.0;
+            while (gpuFrame_.Collect(ctx, &ms)) stats.OnGpuTime(ms);
+            while (gpuFlow_.Collect(ctx, &ms))  stats.OnGpuFlowTime(ms);
+            stats.MaybePublish(submit, s.FgLabel(), Settings::AlgoName(s.algo));
+        }
+    } catch (const std::exception& e) {
+        LOGE("present loop exception: %s", e.what());
+        exitWhy = L"engine error: " + Utf8ToWide(e.what());
+    }
+
+    if (timer_) { CloseHandle(timer_); timer_ = nullptr; }
+    if (!exitWhy.empty()) ExitLoop(exitWhy);
 }
 
 } // namespace fs

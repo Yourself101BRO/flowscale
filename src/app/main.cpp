@@ -55,6 +55,10 @@ std::string WideToUtf8(const std::wstring& s) {
 int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     UNREFERENCED_PARAMETER(show);
 
+    // DLL planting hardening: never resolve DLLs from the current directory or
+    // PATH; only the exe directory (onnxruntime.dll, DirectML.dll) and System32.
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+
     // Single instance.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"FlowScale.SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {

@@ -7,61 +7,64 @@ namespace fs {
 
 static std::wstring ShaderRoot() { return ShaderDir() + L"\\scaling"; }
 
+static bool MakeRw(ID3D11Device* dev, uint32_t w, uint32_t h, CPtr<ID3D11Texture2D>& tex,
+                   CPtr<ID3D11ShaderResourceView>* srv, CPtr<ID3D11UnorderedAccessView>& uav) {
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = std::max(1u, w); td.Height = std::max(1u, h); td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = ScalerChain::kWorkFormat; td.SampleDesc.Count = 1;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+    if (FAILED(dev->CreateTexture2D(&td, nullptr, tex.ReleaseAndGetAddressOf()))) return false;
+    if (srv && FAILED(dev->CreateShaderResourceView(tex.Get(), nullptr, srv->ReleaseAndGetAddressOf()))) return false;
+    return SUCCEEDED(dev->CreateUnorderedAccessView(tex.Get(), nullptr, uav.ReleaseAndGetAddressOf()));
+}
+
 bool ScalerChain::Init(Device& dev, const Settings& s, uint32_t srcW, uint32_t srcH,
-                       uint32_t dstW, uint32_t dstH, DXGI_FORMAT srcFmt, DXGI_FORMAT dstFmt) {
-    UNREFERENCED_PARAMETER(srcFmt);   // shaders read the source format at runtime
+                       uint32_t outW, uint32_t outH) {
+    Shutdown();
     dev_ = &dev;
+    sw_ = srcW; sh_ = srcH; ow_ = outW; oh_ = outH;
+
     cb_        = dev.CreateConstantBuffer(sizeof(ShaderParamsCB));
     samPoint_  = dev.CreateSampler(false);
     samLinear_ = dev.CreateSampler(true);
 
-    sw_ = srcW; sh_ = srcH; dw_ = dstW; dh_ = dstH;
-    fmt_ = dstFmt;
-
-    D3D11_TEXTURE2D_DESC td{};
-    td.Width = dstW; td.Height = dstH; td.MipLevels = 1; td.ArraySize = 1;
-    td.Format = dstFmt; td.SampleDesc.Count = 1;
-    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-    if (FAILED(dev.Dev()->CreateTexture2D(&td, nullptr, tmp_.GetAddressOf()))) {
-        status_ = L"failed to create intermediate texture";
+    ID3D11Device* d = dev.Dev();
+    if (!MakeRw(d, sw_, sh_, casTex_, &casSrv_, casUav_) ||
+        !MakeRw(d, ow_, oh_, outTex_, &outSrv_, outUav_) ||
+        !MakeRw(d, ow_, oh_, rcasTex_, nullptr, rcasUav_)) {
+        status_ = L"failed to create scaler textures";
         return false;
     }
-    D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-    sd.Format = dstFmt; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    sd.Texture2D.MipLevels = 1;
-    D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
-    ud.Format = dstFmt; ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-    dev.Dev()->CreateShaderResourceView(tmp_.Get(), &sd, tmpSrv_.GetAddressOf());
-    dev.Dev()->CreateUnorderedAccessView(tmp_.Get(), &ud, tmpUav_.GetAddressOf());
 
-    // Shared sharpening passes (compiled once per session).
     const std::wstring root = ShaderRoot();
-    if (!cas_.Compile(dev.Dev(), root + L"\\cas.hlsl"))  { status_ = L"CAS compile failed"; return false; }
-    if (!rcas_.Compile(dev.Dev(), root + L"\\rcas.hlsl")){ status_ = L"RCAS compile failed"; return false; }
-
-    // Source/destination formats are carried by the SRV/UAV creation in Process();
-    // builtins assume RGBA8. HDR paths pass RGBA16F and use the same numeric layout.
-
-    if (!Build(dev, s)) return false;
-    return true;
+    if (!cas_.Compile(d, root + L"\\cas.hlsl"))   { status_ = L"CAS compile failed: "  + Utf8ToWide(cas_.LastError());  return false; }
+    if (!rcas_.Compile(d, root + L"\\rcas.hlsl")) { status_ = L"RCAS compile failed: " + Utf8ToWide(rcas_.LastError()); return false; }
+    return Build(s);
 }
 
-bool ScalerChain::Build(Device& dev, const Settings& s) {
+bool ScalerChain::Build(const Settings& s) {
     const std::wstring root = ShaderRoot();
+    ID3D11Device* d = dev_->Dev();
     bool ok = true;
     switch (s.algo) {
-    case ScaleAlgo::Nearest:       ok = scale_.Compile(dev.Dev(), root + L"\\nearest.hlsl"); break;
-    case ScaleAlgo::Bilinear:      ok = scale_.Compile(dev.Dev(), root + L"\\bilinear.hlsl"); break;
-    case ScaleAlgo::SharpBilinear: ok = scale_.Compile(dev.Dev(), root + L"\\sharp_bilinear.hlsl"); break;
-    case ScaleAlgo::Lanczos3:      ok = scale_.Compile(dev.Dev(), root + L"\\lanczos3.hlsl"); break;
-    case ScaleAlgo::FS1:           ok = scale_.Compile(dev.Dev(), root + L"\\fs1.hlsl"); break;
-    case ScaleAlgo::UserShader:
-        if (s.userShaderName.empty()) { status_ = L"user shader not selected"; return false; }
-        ok = scale_.Compile(dev.Dev(), ShaderDir() + L"\\user\\" + s.userShaderName);
-        if (!ok) { status_ = L"user shader failed: " + Utf8ToWide(scale_.LastError()); return false; }
+    case ScaleAlgo::Nearest:       ok = scale_.Compile(d, root + L"\\nearest.hlsl"); break;
+    case ScaleAlgo::Bilinear:      ok = scale_.Compile(d, root + L"\\bilinear.hlsl"); break;
+    case ScaleAlgo::SharpBilinear: ok = scale_.Compile(d, root + L"\\sharp_bilinear.hlsl"); break;
+    case ScaleAlgo::Lanczos3:      ok = scale_.Compile(d, root + L"\\lanczos3.hlsl"); break;
+    case ScaleAlgo::FS1:           ok = scale_.Compile(d, root + L"\\fs1.hlsl"); break;
+    case ScaleAlgo::UserShader: {
+        // Only plain file names inside shaders\user are accepted.
+        const std::wstring& n = s.userShaderName;
+        if (n.empty() || n.find_first_of(L"\\/:") != std::wstring::npos || n.find(L"..") != std::wstring::npos) {
+            status_ = L"no valid user shader selected";
+            built_ = false;
+            return false;
+        }
+        ok = scale_.Compile(d, ShaderDir() + L"\\user\\" + n);
         break;
     }
-    if (!ok) { status_ = L"shader compile failed"; return false; }
+    }
+    if (!ok) { status_ = L"shader compile failed: " + Utf8ToWide(scale_.LastError()); built_ = false; return false; }
 
     algo_ = s.algo;
     userShader_ = s.userShaderName;
@@ -70,91 +73,79 @@ bool ScalerChain::Build(Device& dev, const Settings& s) {
     useCas_  = casAmount_  > 0.001f;
     useRcas_ = rcasAmount_ > 0.001f && s.algo != ScaleAlgo::Nearest;
     status_ = L"ok";
+    built_ = true;
     return true;
 }
 
-bool ScalerChain::ApplySettings(const Device& dev, const Settings& s,
-                                uint32_t srcW, uint32_t srcH, uint32_t dstW, uint32_t dstH) {
-    if (srcW != sw_ || srcH != sh_ || dstW != dw_ || dstH != dh_) {
-        dev_ = const_cast<Device*>(&dev);
-        Settings copy = s;
-        Shutdown();
-        return Init(const_cast<Device&>(dev), copy, srcW, srcH, dstW, dstH,
-                    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM);
+bool ScalerChain::ApplySettings(Device& dev, const Settings& s, uint32_t srcW, uint32_t srcH,
+                                uint32_t outW, uint32_t outH) {
+    if (!dev_ || srcW != sw_ || srcH != sh_ || outW != ow_ || outH != oh_)
+        return Init(dev, s, srcW, srcH, outW, outH);
+    if (s.algo != algo_ || s.userShaderName != userShader_)
+        return Build(s);
+    casAmount_ = s.casAmount;
+    rcasAmount_ = s.rcasAmount;
+    useCas_  = casAmount_  > 0.001f;
+    useRcas_ = rcasAmount_ > 0.001f && algo_ != ScaleAlgo::Nearest;
+    return built_;
+}
+
+void ScalerChain::ReloadUserShader() {
+    if (!dev_ || algo_ != ScaleAlgo::UserShader || userShader_.empty()) return;
+    const int r = scale_.RecompileIfChanged(dev_->Dev());
+    if (r == 0) LOGI("User shader reloaded: %ls", userShader_.c_str());
+    else if (r < -1) LOGW("User shader reload failed, keeping previous: %s", scale_.LastError().c_str());
+}
+
+ID3D11ShaderResourceView* ScalerChain::SrvFor(ID3D11Texture2D* tex) {
+    for (auto& e : srvCache_) if (e.tex == tex && e.srv) return e.srv.Get();
+    SrvEntry& e = srvCache_[srvNext_];
+    srvNext_ = (srvNext_ + 1) % int(srvCache_.size());
+    e.tex = tex;
+    // nullptr desc = full-resource view in the texture's own format.
+    if (FAILED(dev_->Dev()->CreateShaderResourceView(tex, nullptr, e.srv.ReleaseAndGetAddressOf()))) {
+        e.tex = nullptr;
+        return nullptr;
     }
-    if (s.algo != algo_ || s.userShaderName != userShader_ ||
-        s.casAmount != casAmount_ || s.rcasAmount != rcasAmount_)
-        return Build(const_cast<Device&>(dev), s);
-    return true;
+    return e.srv.Get();
 }
 
-void ScalerChain::HotReloadUserShader(ID3D11Device* dev) {
-    if (algo_ != ScaleAlgo::UserShader || userShader_.empty()) return;
-    if (scale_.RecompileIfChanged(dev) < 0) return;    // unchanged or failed: keep last good
-    LOGI("User shader hot-reloaded: %ls", userShader_.c_str());
-}
-
-void ScalerChain::Process(ID3D11Texture2D* src, ID3D11Texture2D* dst) {
-    ID3D11DeviceContext* ctx = dev_->Ctx();
-    if (!ctx || !scale_.Get()) return;
-
-    srcSrv_.Reset(); dstUav_.Reset();
-    D3D11_SHADER_RESOURCE_VIEW_DESC sd{};
-    sd.Format = fmt_; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    sd.Texture2D.MipLevels = 1;
-    D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
-    ud.Format = fmt_; ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-    dev_->Dev()->CreateShaderResourceView(src, &sd, srcSrv_.GetAddressOf());
-    dev_->Dev()->CreateUnorderedAccessView(dst, &ud, dstUav_.GetAddressOf());
-
-    auto params = [&](uint32_t w, uint32_t h) {
-        ShaderParamsCB cb{};
-        cb.srcSize[0] = sw_;  cb.srcSize[1] = sh_;
-        cb.dstSize[0] = w;    cb.dstSize[1] = h;
-        cb.factor = float(w) / float(std::max(1u, sw_));
-        cb.sharpen = 0.f;
-        return cb;
-    };
-
+void ScalerChain::Pass(CShader& cs, ID3D11ShaderResourceView* in, uint32_t inW, uint32_t inH,
+                       ID3D11UnorderedAccessView* out, uint32_t outW, uint32_t outH, float sharpen) {
+    ShaderParamsCB p{};
+    p.srcSize[0] = inW;  p.srcSize[1] = inH;
+    p.dstSize[0] = outW; p.dstSize[1] = outH;
+    p.factor = float(outW) / float(std::max(1u, inW));
+    p.sharpen = sharpen;
     ID3D11SamplerState* sams[2] = { samPoint_.Get(), samLinear_.Get() };
-    ctx->CSSetSamplers(0, 2, sams);
+    dev_->Ctx()->CSSetSamplers(0, 2, sams);
+    cs.Dispatch(dev_->Ctx(), &in, 1, out, p, cb_.Get());
+}
 
-    // 1) optional CAS pre-sharpen (source-sized)
+void ScalerChain::Process(ID3D11Texture2D* src) {
+    if (!dev_ || !built_ || !scale_.Get() || !src) return;
+    ID3D11ShaderResourceView* in = SrvFor(src);
+    if (!in) return;
+
     if (useCas_) {
-        ShaderParamsCB cb = params(sw_, sh_);
-        cb.sharpen = casAmount_;
-        cas_.Dispatch(ctx, srcSrv_.GetAddressOf(), 1, tmpUav_.Get(), cb, cb_.Get());
-        ctx->CSSetSamplers(0, 2, sams);
-        scale_.Dispatch(ctx, tmpSrv_.GetAddressOf(), 1, dstUav_.Get(), params(dw_, dh_), cb_.Get());
-    } else {
-        scale_.Dispatch(ctx, srcSrv_.GetAddressOf(), 1, dstUav_.Get(), params(dw_, dh_), cb_.Get());
+        Pass(cas_, in, sw_, sh_, casUav_.Get(), sw_, sh_, casAmount_);
+        in = casSrv_.Get();
     }
-
-    // 2) optional RCAS post-sharpen (destination-sized, in place through tmp_)
-    if (useRcas_) {
-        ShaderParamsCB cb = params(dw_, dh_);
-        cb.sharpen = rcasAmount_;
-        // dst -> tmp (RCAS reads dst via SRV), then tmp -> dst
-        CPtr<ID3D11ShaderResourceView> dstSrv; CPtr<ID3D11UnorderedAccessView> dstUav2;
-        dev_->Dev()->CreateShaderResourceView(dst, &sd, dstSrv.GetAddressOf());
-        dev_->Dev()->CreateUnorderedAccessView(tmp_.Get(), &ud, dstUav2.GetAddressOf());
-        rcas_.Dispatch(ctx, dstSrv.GetAddressOf(), 1, dstUav2.Get(), cb, cb_.Get());
-        ctx->CSSetSamplers(0, 2, sams);
-        CPtr<ID3D11ShaderResourceView> tmpSrv2;
-        dev_->Dev()->CreateShaderResourceView(tmp_.Get(), &sd, tmpSrv2.GetAddressOf());
-        CPtr<ID3D11UnorderedAccessView> dstUav3;
-        dev_->Dev()->CreateUnorderedAccessView(dst, &ud, dstUav3.GetAddressOf());
-        // plain copy tmp -> dst via bilinear shader semantics: reuse scale shader at 1:1
-        scale_.Dispatch(ctx, tmpSrv2.GetAddressOf(), 1, dstUav3.Get(), params(dw_, dh_), cb_.Get());
-    }
-
-    srcSrv_.Reset(); dstUav_.Reset();
+    // FS1 uses `sharpen` as its edge-boost strength.
+    Pass(scale_, in, sw_, sh_, outUav_.Get(), ow_, oh_, algo_ == ScaleAlgo::FS1 ? rcasAmount_ : 0.f);
+    if (useRcas_)
+        Pass(rcas_, outSrv_.Get(), ow_, oh_, rcasUav_.Get(), ow_, oh_, rcasAmount_);
 }
 
 void ScalerChain::Shutdown() {
-    srcSrv_.Reset(); dstUav_.Reset(); tmpSrv_.Reset(); tmpUav_.Reset();
-    tmp_.Reset(); cb_.Reset(); samPoint_.Reset(); samLinear_.Reset();
-    casCs_.Reset(); rcasCs_.Reset();
+    casTex_.Reset(); outTex_.Reset(); rcasTex_.Reset();
+    casSrv_.Reset(); outSrv_.Reset();
+    casUav_.Reset(); outUav_.Reset(); rcasUav_.Reset();
+    cb_.Reset(); samPoint_.Reset(); samLinear_.Reset();
+    for (auto& e : srvCache_) { e.tex = nullptr; e.srv.Reset(); }
+    srvNext_ = 0;
+    built_ = false;
+    dev_ = nullptr;
 }
 
 } // namespace fs

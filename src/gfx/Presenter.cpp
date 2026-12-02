@@ -6,6 +6,10 @@
 
 #pragma comment(lib, "dwmapi.lib")
 
+#ifndef WDA_EXCLUDEFROMCAPTURE
+#define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+
 namespace fs {
 
 static const wchar_t* kPresenterClass = L"FlowScalePresenterWnd";
@@ -14,17 +18,28 @@ Presenter::~Presenter() { Shutdown(); }
 
 LRESULT CALLBACK Presenter::WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-    case WM_NCHITTEST:          return HTCLIENT;      // never draggable mid-run
-    case WM_KEYDOWN:
-        if (wp == VK_ESCAPE) ShowWindow(h, SW_MINIMIZE);
-        return 0;
-    case WM_DESTROY:            return 0;
+    case WM_NCHITTEST:      return HTTRANSPARENT;     // input falls through to the game
+    case WM_MOUSEACTIVATE:  return MA_NOACTIVATE;
+    case WM_DESTROY:        return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-bool Presenter::Init(Device& dev, HMONITOR monitor, bool tryHdr) {
+static double QueryRefreshHz(HMONITOR monitor) {
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(monitor, &mi)) {
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+            return double(dm.dmDisplayFrequency);
+    }
+    return 60.0;
+}
+
+bool Presenter::Init(Device& dev, HMONITOR monitor) {
     dev_ = &dev;
+    tearingCap_ = dev.TearingSupported();
 
     static bool classRegistered = false;
     if (!classRegistered) {
@@ -42,90 +57,93 @@ bool Presenter::Init(Device& dev, HMONITOR monitor, bool tryHdr) {
     const LONG mx = mi.rcMonitor.left,  my = mi.rcMonitor.top;
     width_  = static_cast<uint32_t>(mi.rcMonitor.right - mx);
     height_ = static_cast<uint32_t>(mi.rcMonitor.bottom - my);
+    refreshHz_ = QueryRefreshHz(monitor);
 
-    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+    // LAYERED + TRANSPARENT = click-through for a top-level window. Fully opaque
+    // (alpha 255), so DWM composes it like a normal window.
+    hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
+                            WS_EX_LAYERED | WS_EX_TRANSPARENT,
                             kPresenterClass, L"FlowScale", WS_POPUP,
                             mx, my, static_cast<int>(width_), static_cast<int>(height_),
                             nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!hwnd_) { LOGE("Create presenter window failed"); return false; }
+    SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
 
-    if (!CreateSwapchain(tryHdr)) { Shutdown(); return false; }
+    // Never capture our own output (Desktop Duplication on the same monitor
+    // would otherwise feed FlowScale's frames back into itself).
+    if (!SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE))
+        LOGW("SetWindowDisplayAffinity(EXCLUDEFROMCAPTURE) failed (needs Win10 2004+)");
+
+    if (!CreateSwapchain()) { Shutdown(); return false; }
 
     ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    LOGI("Presenter %ux%u on monitor %p (HDR=%d)", width_, height_, (void*)monitor, hdr_);
+    LOGI("Presenter %ux%u @ %.0f Hz on monitor %p (tearing=%d)",
+         width_, height_, refreshHz_, (void*)monitor, int(tearingCap_));
     return true;
 }
 
-bool Presenter::CreateSwapchain(bool tryHdr) {
+bool Presenter::CreateSwapchain() {
     DXGI_SWAP_CHAIN_DESC1 d{};
     d.Width = width_; d.Height = height_;
-    d.Format = tryHdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.Format = kFormat;
     d.SampleDesc.Count = 1;
     d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     d.BufferCount = 2;                                  // minimum latency
     d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     d.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    if (tearingCap_) d.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
 
-    CPtr<IDXGIFactory2> f = dev_->Factory();
-    HRESULT hr = f->CreateSwapChainForHwnd(dev_->Dev(), hwnd_, &d, nullptr, nullptr, swap_.GetAddressOf());
+    HRESULT hr = dev_->Factory()->CreateSwapChainForHwnd(dev_->Dev(), hwnd_, &d, nullptr, nullptr,
+                                                         swap_.ReleaseAndGetAddressOf());
     if (FAILED(hr)) { LOGE("CreateSwapChainForHwnd failed 0x%08lX", (unsigned long)hr); return false; }
+    dev_->Factory()->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
 
-    ThrowIfFailed(f->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER), "MakeWindowAssociation");
-
-    hdr_ = false;
-    if (tryHdr) {
-        // Accept the float16 swapchain only when the display advertises advanced color.
-        CPtr<IDXGISwapChain3> s3;
-        if (SUCCEEDED(swap_.As(&s3))) {
-            UINT n = 0;
-            if (SUCCEEDED(s3->CheckColorSpaceSupport(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &n))
-                && (n & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT)) {
-                ThrowIfFailed(s3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020), "SetColorSpace1");
-                hdr_ = true;
-            }
-        }
-        if (!hdr_) LOGW("HDR requested but display/driver declined; running SDR float16 path");
-    }
-
-    if (SUCCEEDED(swap_.As(&swap2_))) {
-        ThrowIfFailed(swap2_->SetMaximumFrameLatency(1), "SetMaximumFrameLatency");
-        waitable_ = swap2_->GetFrameLatencyWaitableObject();
+    CPtr<IDXGISwapChain2> s2;
+    if (SUCCEEDED(swap_.As(&s2))) {
+        s2->SetMaximumFrameLatency(1);
+        waitable_ = s2->GetFrameLatencyWaitableObject();
     } else {
         LOGW("Waitable swapchain unavailable; pacing falls back to vsync only");
     }
 
-    ThrowIfFailed(swap_->GetBuffer(0, IID_PPV_ARGS(backbuf_.ReleaseAndGetAddressOf())), "GetBuffer");
+    if (FAILED(swap_->GetBuffer(0, IID_PPV_ARGS(backbuf_.ReleaseAndGetAddressOf())))) return false;
+    if (FAILED(dev_->Dev()->CreateRenderTargetView(backbuf_.Get(), nullptr, rtv_.ReleaseAndGetAddressOf())))
+        return false;
     return true;
 }
 
-double Presenter::WaitTick() { return WaitTick(0.0); }
-
-double Presenter::WaitTick(double minInterval) {
-    const double t0 = Timer::Now();
-    if (waitable_) {
-        // 1-frame-latency waitable: blocks until the previous present retires a slot.
-        WaitForSingleObject(waitable_, 100);
-    }
-    if (minInterval > 0.0) {
-        const double target = t0 + minInterval;
-        double spin = Timer::Now();
-        while (spin < target) { Sleep(1); spin = Timer::Now(); }
-    }
-    return Timer::Now();
+void Presenter::WaitSwapchain(DWORD timeoutMs) {
+    if (waitable_) WaitForSingleObjectEx(waitable_, timeoutMs, FALSE);
 }
 
-void Presenter::Present(ID3D11Texture2D* frame, bool vsync, const HudState* hudState) {
-    if (!swap_ || !frame) return;
+Presenter::Result Presenter::Present(ID3D11Texture2D* content, const OutRect& dst,
+                                     bool tearing, const HudState* hud) {
+    if (!swap_ || !content) return Result::Ok;
     ID3D11DeviceContext* ctx = dev_->Ctx();
-    ctx->CopyResource(backbuf_.Get(), frame);
-    if (hud_ && hudState) hud_->Draw(backbuf_.Get(), *hudState);
-    ThrowIfFailed(swap_->Present(vsync ? 1 : 0, 0), "Present");
+
+    // Flip-discard back buffers have undefined contents: clear borders every frame.
+    const float black[4] = { 0.f, 0.f, 0.f, 1.f };
+    ctx->ClearRenderTargetView(rtv_.Get(), black);
+    const D3D11_BOX box{ 0, 0, 0, dst.w, dst.h, 1 };
+    ctx->CopySubresourceRegion(backbuf_.Get(), 0, dst.x, dst.y, 0, content, 0, &box);
+    if (hud_ && hud) hud_->Draw(backbuf_.Get(), *hud);
+
+    const bool tear = tearing && tearingCap_;
+    const HRESULT hr = swap_->Present(tear ? 0 : 1, tear ? DXGI_PRESENT_ALLOW_TEARING : 0);
+    if (hr == DXGI_STATUS_OCCLUDED) return Result::Occluded;
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
+        LOGE("Present: device lost (0x%08lX, reason 0x%08lX)", (unsigned long)hr,
+             (unsigned long)dev_->Dev()->GetDeviceRemovedReason());
+        return Result::DeviceLost;
+    }
+    if (FAILED(hr)) LOGW("Present failed 0x%08lX", (unsigned long)hr);
+    return Result::Ok;
 }
 
 void Presenter::Shutdown() {
+    rtv_.Reset();
     backbuf_.Reset();
-    swap2_.Reset();
     swap_.Reset();
     if (waitable_) { CloseHandle(waitable_); waitable_ = nullptr; }
     if (hwnd_) { DestroyWindow(hwnd_); hwnd_ = nullptr; }

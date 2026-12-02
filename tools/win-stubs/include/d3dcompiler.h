@@ -24,3 +24,6 @@ inline HRESULT D3DCompile(LPCVOID pSrcData, SIZE_T SrcDataSize, LPCSTR pSourceNa
 }
 
 FS_UUID(ID3DBlob, 0x8ba5fb08, 0x5195, 0x40e2, 0xac,0x58,0x0d,0x98,0x9c,0x3a,0x01,0x02)
+
+struct ID3DInclude;
+#define D3D_COMPILE_STANDARD_FILE_INCLUDE ((ID3DInclude*)(UINT_PTR)1)

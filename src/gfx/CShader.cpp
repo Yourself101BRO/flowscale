@@ -20,7 +20,10 @@ bool CShader::Compile(ID3D11Device* dev, const std::wstring& file, const char* e
 
     CPtr<ID3DBlob> code, errs;
     const HRESULT hr = D3DCompile(src.data(), src.size(), WideToUtf8(file).c_str(),
-                                  /*defines*/ nullptr, /*includes*/ nullptr,
+                                  /*defines*/ nullptr,
+                                  // Resolves #include relative to the shader file
+                                  // (every scaling pass includes register_map.hlsli).
+                                  D3D_COMPILE_STANDARD_FILE_INCLUDE,
                                   entry, "cs_5_0",
                                   D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
                                   code.GetAddressOf(), errs.GetAddressOf());

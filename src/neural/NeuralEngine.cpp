@@ -49,50 +49,84 @@ void NchwToRgba(const float* in, uint32_t w, uint32_t h, NeuralTensor& out) {
 
 } // namespace
 
-// Keeps I/O name strings alive until Run() returns (GetInputNameAllocated hands
-// out allocator-owned memory; letting the wrapper die early would dangle).
-static const char* KeepName(Ort::AllocatedStringPtr&& p,
-                            std::vector<Ort::AllocatedStringPtr>& owners) {
-    owners.reserve(4);
-    return owners.emplace_back(std::move(p)).get();
-}
-
 } // namespace fs
 
 // Pimpl over the ORT C++ API so the rest of the build needs no ORT headers.
 // Global scope on purpose: NeuralEngine.h forward-declares ::OrtSession there,
 // and the unique_ptr members must refer to exactly this type.
 struct OrtSession {
-    Ort::Env env{ ORT_LOGGING_LEVEL_WARNING, "FlowScale" };
     std::unique_ptr<Ort::Session> session;
+    std::vector<Ort::AllocatedStringPtr> nameOwners;   // keep name strings alive
     std::vector<const char*> inNames, outNames;
-    size_t inCount = 0, outCount = 0;
 };
 
 namespace fs {
 
+// One ORT environment per process (ORT requires Env to outlive every session).
+static Ort::Env& OrtEnv() {
+    static Ort::Env env{ ORT_LOGGING_LEVEL_WARNING, "FlowScale" };
+    return env;
+}
+
+// DirectML EP registration. The DML EP is compiled into onnxruntime.dll of the
+// DirectML build of ONNX Runtime (NuGet Microsoft.ML.OnnxRuntime.DirectML);
+// there is no separate provider DLL. We look the entry point up in the already
+// loaded onnxruntime.dll so the CPU-only package still links and runs.
+using AppendDmlFn = OrtStatus*(ORT_API_CALL*)(OrtSessionOptions*, int);
+static AppendDmlFn FindDmlEntry() {
+    HMODULE ort = GetModuleHandleW(L"onnxruntime.dll");
+    if (!ort) return nullptr;
+    return reinterpret_cast<AppendDmlFn>(
+        reinterpret_cast<void*>(GetProcAddress(ort, "OrtSessionOptionsAppendExecutionProvider_DML")));
+}
+
+// Builds the options every session uses. DirectML requires memory-pattern
+// optimization OFF and sequential execution (documented EP requirements).
+static Ort::SessionOptions MakeOptions(bool useDml, int adapterIndex, bool* dmlOk) {
+    Ort::SessionOptions opts;
+    opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    *dmlOk = false;
+    if (useDml) {
+        if (auto append = FindDmlEntry()) {
+            opts.DisableMemPattern();
+            opts.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+            OrtStatus* st = append(opts, adapterIndex);
+            if (st == nullptr) {
+                *dmlOk = true;
+            } else {
+                LOGW("DirectML EP unavailable: %s", Ort::GetApi().GetErrorMessage(st));
+                Ort::GetApi().ReleaseStatus(st);
+            }
+        }
+    }
+    if (!*dmlOk) opts.SetIntraOpNumThreads(2);
+    return opts;
+}
+
+static bool OpenSession(OrtSession& o, const std::wstring& path, bool useDml, std::wstring* provider) {
+    bool dml = false;
+    Ort::SessionOptions opts = MakeOptions(useDml, 0, &dml);
+    o.session = std::make_unique<Ort::Session>(OrtEnv(), path.c_str(), opts);
+    Ort::AllocatorWithDefaultOptions alloc;
+    o.nameOwners.clear(); o.inNames.clear(); o.outNames.clear();
+    for (size_t i = 0; i < o.session->GetInputCount(); ++i)
+        o.inNames.push_back(o.nameOwners.emplace_back(o.session->GetInputNameAllocated(i, alloc)).get());
+    for (size_t i = 0; i < o.session->GetOutputCount(); ++i)
+        o.outNames.push_back(o.nameOwners.emplace_back(o.session->GetOutputNameAllocated(i, alloc)).get());
+    *provider = dml ? L"directml" : L"cpu";
+    LOGI("ONNX model %ls loaded on %ls (%zu in / %zu out)", path.c_str(), provider->c_str(),
+         o.inNames.size(), o.outNames.size());
+    return true;
+}
+
 bool NeuralEngine::Init() {
     try {
-        Ort::SessionOptions opts;
-        opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        opts.SetIntraOpNumThreads(2);
-
-        // DirectML EP when the provider DLL ships next to the exe (any DX12 GPU).
-        HMODULE dml = GetModuleHandleW(L"onnxruntime_providers_directml.dll");
-        if (!dml) dml = LoadLibraryW(L"onnxruntime_providers_directml.dll");
-        if (dml) {
-            using AppendFn = int(__cdecl*)(OrtSessionOptions*, int);
-            const auto append = reinterpret_cast<AppendFn>(
-                reinterpret_cast<void*>(GetProcAddress(dml, "OrtSessionOptionsAppendExecutionProvider_DML")));
-            // Ort::SessionOptions converts implicitly to OrtSessionOptions* (its
-            // contained pointer) — do NOT take the wrapper's address.
-            if (append && append(opts, 0) == 0)
-                provider_ = L"directml";
-        }
-        dmlAvailable_ = provider_ == L"directml";
+        (void)OrtEnv();
+        dmlAvailable_ = FindDmlEntry() != nullptr;
+        provider_ = dmlAvailable_ ? L"directml" : L"cpu";
         upscale_ = std::make_unique<OrtSession>();
         interp_ = std::make_unique<OrtSession>();
-        LOGI("NeuralEngine initialized (provider: %ls)", provider_.c_str());
+        LOGI("NeuralEngine initialized (DirectML EP %s)", dmlAvailable_ ? "present" : "absent: CPU only");
         return true;
     } catch (const Ort::Exception& e) {
         LOGE("NeuralEngine init failed: %s", e.what());
@@ -118,16 +152,15 @@ bool NeuralEngine::Upscale(const NeuralTensor& src, NeuralTensor& dst, float sca
     UNREFERENCED_PARAMETER(scale);   // output size comes from the model itself
     if (!HasUpscaler()) return false;
     try {
-        if (!upscale_->session) {
-            const std::wstring p = ModelsDir() + L"\\neural_upscale.onnx";
-            Ort::SessionOptions opts;
-            opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-            upscale_->session = std::make_unique<Ort::Session>(upscale_->env, p.c_str(), opts);
-        }
+        if (!upscale_->session)
+            OpenSession(*upscale_, ModelsDir() + L"\\neural_upscale.onnx", dmlAvailable_, &provider_);
         auto& s = *upscale_->session;
-        std::vector<Ort::AllocatedStringPtr> nameOwners;
-        const char* inName = KeepName(s.GetInputNameAllocated(0, Ort::AllocatorWithDefaultOptions()), nameOwners);
-        const char* outName = KeepName(s.GetOutputNameAllocated(0, Ort::AllocatorWithDefaultOptions()), nameOwners);
+        if (upscale_->inNames.size() != 1 || upscale_->outNames.empty()) {
+            LOGE("neural_upscale.onnx must have 1 input (1x3xHxW) and >=1 output");
+            return false;
+        }
+        const char* inName = upscale_->inNames[0];
+        const char* outName = upscale_->outNames[0];
 
         std::vector<float> nchw;
         RgbaToNchw(src, nchw);
@@ -152,20 +185,15 @@ bool NeuralEngine::Interpolate(const NeuralTensor& prev, const NeuralTensor& cur
                                double t, NeuralTensor& out) {
     if (!HasInterpolator() || prev.w != cur.w || prev.h != cur.h) return false;
     try {
-        if (!interp_->session) {
-            const std::wstring p = ModelsDir() + L"\\neural_fg.onnx";
-            Ort::SessionOptions opts;
-            opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-            interp_->session = std::make_unique<Ort::Session>(interp_->env, p.c_str(), opts);
-        }
+        if (!interp_->session)
+            OpenSession(*interp_, ModelsDir() + L"\\neural_fg.onnx", dmlAvailable_, &provider_);
         auto& s = *interp_->session;
-        std::vector<Ort::AllocatedStringPtr> nameOwners;
-        const char* inNames[3] = {
-            KeepName(s.GetInputNameAllocated(0, Ort::AllocatorWithDefaultOptions()), nameOwners),
-            KeepName(s.GetInputNameAllocated(1, Ort::AllocatorWithDefaultOptions()), nameOwners),
-            KeepName(s.GetInputNameAllocated(2, Ort::AllocatorWithDefaultOptions()), nameOwners)
-        };
-        const char* outName = KeepName(s.GetOutputNameAllocated(0, Ort::AllocatorWithDefaultOptions()), nameOwners);
+        if (interp_->inNames.size() != 3 || interp_->outNames.empty()) {
+            LOGE("neural_fg.onnx must have 3 inputs (prev, cur, t) and >=1 output");
+            return false;
+        }
+        const char* const* inNames = interp_->inNames.data();
+        const char* outName = interp_->outNames[0];
 
         std::vector<float> a, b;
         RgbaToNchw(prev, a);

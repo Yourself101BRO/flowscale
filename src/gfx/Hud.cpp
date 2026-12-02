@@ -26,7 +26,6 @@ bool Hud::Init(Device& dev, uint32_t width, uint32_t height, DXGI_FORMAT fmt) {
                                       reinterpret_cast<IUnknown**>(dwrite_.GetAddressOf())),
                   "DWriteCreateFactory");
 
-    const D2D1_SIZE_F size = { float(width), float(height) };
     ThrowIfFailed(dwrite_->CreateTextFormat(L"Segoe UI", nullptr,
                  DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
                  DWRITE_FONT_STRETCH_NORMAL, 26.0f, L"en-us", fmtBig_.GetAddressOf()), "TextFormat big");
@@ -40,13 +39,18 @@ bool Hud::Init(Device& dev, uint32_t width, uint32_t height, DXGI_FORMAT fmt) {
     ThrowIfFailed(ctx_->CreateSolidColorBrush(D2D1::ColorF(0xF2F2F2, 1.0f), brushWhite_.GetAddressOf()), "Brush");
     ThrowIfFailed(ctx_->CreateSolidColorBrush(D2D1::ColorF(0x4FC3F7, 1.0f), brushAccent_.GetAddressOf()), "Brush accent");
     ThrowIfFailed(ctx_->CreateSolidColorBrush(D2D1::ColorF(0xAEB2BC, 1.0f), brushLabel_.GetAddressOf()), "Brush label");
+    ThrowIfFailed(ctx_->CreateSolidColorBrush(D2D1::ColorF(0x0E1014, 0.72f), brushBg_.GetAddressOf()), "Brush bg");
 
     UNREFERENCED_PARAMETER(fmt);
     return true;
 }
 
 void Hud::EnsureBitmap(ID3D11Texture2D* backbuffer) {
+    // D3D11 flip-model: GetBuffer(0) returns one texture object that always
+    // aliases the current back buffer, so the D2D bitmap is created once.
+    if (bitmap_ && bitmapFor_ == backbuffer) return;
     bitmap_.Reset();
+    bitmapFor_ = nullptr;
     D3D11_TEXTURE2D_DESC d{};
     backbuffer->GetDesc(&d);
     D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
@@ -56,6 +60,7 @@ void Hud::EnsureBitmap(ID3D11Texture2D* backbuffer) {
     if (FAILED(backbuffer->QueryInterface(IID_PPV_ARGS(surf.GetAddressOf())))) return;
     if (FAILED(ctx_->CreateBitmapFromDxgiSurface(surf.Get(), &bp, bitmap_.GetAddressOf()))) return;
     w_ = d.Width; h_ = d.Height;
+    bitmapFor_ = backbuffer;
 }
 
 void Hud::Draw(ID3D11Texture2D* target, const HudState& s) {
@@ -65,36 +70,38 @@ void Hud::Draw(ID3D11Texture2D* target, const HudState& s) {
     ctx_->SetTarget(bitmap_.Get());
     ctx_->BeginDraw();
 
-    // Translucent rounded pill, LS-style: two stat blocks (BASE / GENERATED)
-    // plus a small summary line. Drawn every frame onto the presented frame.
-    const D2D1_ROUNDED_RECT pill = { { 8.f, 8.f, 336.f, 106.f }, 12.f, 12.f };
-    CPtr<ID2D1SolidColorBrush> bg;
-    ctx_->CreateSolidColorBrush(D2D1::ColorF(0x0E1014, 0.66f), bg.GetAddressOf());
-    ctx_->FillRoundedRectangle(pill, bg.Get());
+    // Translucent pill: REAL fps (what the game renders) and GENERATED fps
+    // side by side, then output / latency / pacing / GPU cost lines.
+    const D2D1_ROUNDED_RECT pill = { { 8.f, 8.f, 372.f, 128.f }, 12.f, 12.f };
+    ctx_->FillRoundedRectangle(pill, brushBg_.Get());
 
-    const D2D1_RECT_F rBaseLbl = { 26.f, 20.f, 140.f, 36.f };
-    const D2D1_RECT_F rBaseVal = { 26.f, 36.f, 150.f, 76.f };
-    const D2D1_RECT_F rGenLbl  = { 160.f, 20.f, 322.f, 36.f };
-    const D2D1_RECT_F rGenVal  = { 160.f, 36.f, 322.f, 76.f };
-    const D2D1_RECT_F rSub     = { 26.f, 76.f, 324.f, 96.f };
+    const D2D1_RECT_F rBaseLbl = { 26.f, 18.f, 140.f, 34.f };
+    const D2D1_RECT_F rBaseVal = { 26.f, 32.f, 150.f, 70.f };
+    const D2D1_RECT_F rGenLbl  = { 170.f, 18.f, 360.f, 34.f };
+    const D2D1_RECT_F rGenVal  = { 170.f, 32.f, 360.f, 70.f };
+    const D2D1_RECT_F rSub1    = { 26.f, 74.f, 364.f, 94.f };
+    const D2D1_RECT_F rSub2    = { 26.f, 96.f, 364.f, 116.f };
 
-    ctx_->DrawTextW(L"BASE", 4, fmtTiny_.Get(), rBaseLbl, brushLabel_.Get());
-    wchar_t num[32];
+    ctx_->DrawTextW(L"REAL", 4, fmtTiny_.Get(), rBaseLbl, brushLabel_.Get());
+    wchar_t num[48];
     swprintf_s(num, L"%.0f", double(s.srcFps));
     ctx_->DrawTextW(num, UINT32(wcslen(num)), fmtBig_.Get(), rBaseVal, brushWhite_.Get());
 
     ctx_->DrawTextW(L"GENERATED", 9, fmtTiny_.Get(), rGenLbl, brushLabel_.Get());
     if (s.genFps > 0.5f) {
-        swprintf_s(num, L"+%.0f", double(s.genFps));
+        swprintf_s(num, L"+%.0f  %ls", double(s.genFps), s.fgLabel.c_str());
         ctx_->DrawTextW(num, UINT32(wcslen(num)), fmtBig_.Get(), rGenVal, brushAccent_.Get());
     } else {
         ctx_->DrawTextW(L"OFF", 3, fmtBig_.Get(), rGenVal, brushLabel_.Get());
     }
 
-    wchar_t sub[160];
-    swprintf_s(sub, L"out %.0f fps   %ls   p50 %.1f / p95 %.1f ms",
-               double(s.outFps), s.fgLabel.c_str(), double(s.latencyP50), double(s.latencyP95));
-    ctx_->DrawTextW(sub, UINT32(wcslen(sub)), fmtSmall_.Get(), rSub, brushLabel_.Get());
+    wchar_t sub[192];
+    swprintf_s(sub, L"out %.0f fps   latency p50 %.1f / p95 %.1f ms",
+               double(s.outFps), double(s.latencyP50), double(s.latencyP95));
+    ctx_->DrawTextW(sub, UINT32(wcslen(sub)), fmtSmall_.Get(), rSub1, brushLabel_.Get());
+    swprintf_s(sub, L"frame %.2f \x00B1 %.2f ms   GPU %.2f ms/frame + %.2f ms flow",
+               double(s.frameTimeMs), double(s.pacingJitterMs), double(s.gpuMs), double(s.gpuFlowMs));
+    ctx_->DrawTextW(sub, UINT32(wcslen(sub)), fmtSmall_.Get(), rSub2, brushLabel_.Get());
 
     ctx_->EndDraw();
     ctx_->SetTarget(nullptr);
@@ -106,7 +113,7 @@ void Hud::Resize(uint32_t width, uint32_t height, ID3D11Texture2D* backbuffer) {
 }
 
 void Hud::Shutdown() {
-    bitmap_.Reset(); ctx_.Reset(); d2dDev_.Reset(); factory_.Reset();
+    bitmap_.Reset(); bitmapFor_ = nullptr; brushBg_.Reset(); ctx_.Reset(); d2dDev_.Reset(); factory_.Reset();
     fmtBig_.Reset(); fmtSmall_.Reset(); fmtTiny_.Reset(); dwrite_.Reset();
     brushWhite_.Reset(); brushAccent_.Reset(); brushLabel_.Reset();
 }

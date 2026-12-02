@@ -35,10 +35,14 @@ FrameGen ── flow path (always available, any GPU) ──► blended frame
 * `neural_fg.onnx` — contract: inputs `prev` `1×3×H×W`, `cur` `1×3×H×W`, `t` scalar →
   output `out` `1×3×H×W`. Same resolution both inputs (we scale first, interpolate second).
 
-Execution: ONNX Runtime session created lazily on first use; EP selection order =
-DirectML (if `onnxruntime_providers_directml.dll` present) → CPU. DirectML runs on the same
-adapter as the D3D11 pipeline; frames cross via staging textures. FP16 is used when the model
-was exported with fp16 IO.
+> **Status:** experimental. `NeuralEngine` builds and configures ONNX Runtime correctly, but it
+> is **not called by the renderer**, its current API stages frames through the CPU (too slow for
+> real time), and no trained model ships. The real-time design (D3D12 shared textures + DirectML
+> I/O binding) is Phase 2 in [ROADMAP.md](ROADMAP.md).
+
+Execution: one ONNX Runtime environment, sessions created lazily on first use. EP order =
+DirectML (built into `onnxruntime.dll` of the DirectML package; requires memory-pattern off and
+sequential execution, both set) → CPU.
 
 ## Anti-ghosting techniques (flow path)
 
@@ -70,8 +74,8 @@ python export_onnx.py --ckpt runs\interp\best.pt --out bin\models\neural_fg.onnx
   work well; 2–10k pairs is enough for a visible NIS-class improvement.
 * **Interpolator dataset**: [Vimeo-90k septuplets](http://toflow.csail.mit.edu/) (free for
   research) or any frame-sequence folders; the loader expects `seq/frame_0..6.png`.
-* Models are deliberately small (≤ 4 M params) so inference costs ≈ 1–2 ms/frame at 1080p on
-  a mid-range GPU via DirectML.
+* Models are deliberately small (≤ 4 M params). Inference cost has **not been measured** yet;
+  it will be reported from real runs only.
 
 ## Latency discipline
 

@@ -16,15 +16,21 @@ Scaling, plus things LS does not give you.
 
 | Feature | FlowScale | Notes |
 |---|---|---|
-| Frame generation (flow-based, no ML) | ✅ x2 / x3 / x4 | Coarse-to-fine block-matching optical flow, occlusion-aware bidirectional warping |
-| Neural frame interpolation (trainable) | ✅ optional | Drop an ONNX model in `bin/models/`, or train one with the included PyTorch pipeline |
-| Upscalers | Nearest, Bilinear, Sharp Bilinear, Lanczos-3, FS1 (edge-adaptive), RCAS/CAS sharpening | All original implementations in HLSL compute |
-| **User shader hot-reload** | ✅ | Drop any `.hlsl` compute shader into the shader folder, press F5 — no restart |
+| Frame generation (flow-based, no ML) | ✅ x2–x8 + Adaptive | Coarse-to-fine block-matching optical flow, occlusion-aware warping; Adaptive fills the display refresh |
+| Neural frame interpolation (trainable) | 🚧 experimental | Training pipeline + ONNX/DirectML session code exist; **not yet connected to the renderer, no model ships** (see docs/ROADMAP.md) |
+| Upscalers | Nearest, Bilinear, Sharp Bilinear, Lanczos-3, FS1 (edge-adaptive), RCAS/CAS sharpening | All original implementations in HLSL compute; Fit / Stretch / Integer / Custom output modes |
+| **User shaders** | ✅ | Drop any `.hlsl` compute shader into `shaders\user`, press REFRESH to list it, Ctrl+Alt+F5 reloads it live |
 | Per-game profiles | ✅ | Auto-matched by executable name or window title, stored as JSON |
-| Latency HUD | ✅ | Live capture→present latency p50/p95, input/source FPS, generated FPS |
-| Frame limiter + predictive motion | ✅ | Cap present rate, or extrapolate motion past the latest real frame for lower latency |
-| HDR passthrough | ✅ (basic) | Float16 path when the capture and monitor support it |
+| Latency HUD | ✅ | Real FPS and generated FPS measured separately, capture→present latency p50/p95, frame-time jitter, GPU ms per frame |
+| Frame limiter + predictive motion | ✅ | Cap present rate, or extrapolate past the latest real frame (zero added latency, more artefacts) |
+| VRR / tearing | ✅ | `ALLOW_TEARING` present when the system supports it |
+| HDR | 🚧 planned | Not implemented yet (SDR pipeline); see docs/ROADMAP.md |
 | Any GPU vendor | ✅ | NVIDIA / AMD / Intel — nothing is vendor-locked, nothing is activated |
+
+> **Project status (Dec 2026):** Phase 1 repair is code-complete but not yet validated on
+> Windows hardware. Read [docs/AUDIT.md](docs/AUDIT.md) for what was broken and fixed, and
+> [docs/PROGRESS.md](docs/PROGRESS.md) for what has actually been verified. No performance numbers
+> are published until they are measured.
 
 ## About DLSS (please read)
 
@@ -94,9 +100,11 @@ Studio version the image ships.
 
 1. Run `FlowScale.exe`. Pick a window from the drop-down.
 2. Choose a scale factor and algorithm, a frame-generation mode, and press **Start**.
-3. A borderless topmost window takes over the target monitor; **Ctrl+Alt+S** stops,
-   **Ctrl+Alt+G** cycles frame generation, **Ctrl+Alt+H** toggles the HUD.
-4. Profiles save per-game; user shaders live in `bin/shaders/user/` (F5 reloads them).
+3. A click-through borderless topmost window takes over the target monitor; **Ctrl+Alt+S** stops,
+   **Ctrl+Alt+G** cycles frame generation, **Ctrl+Alt+H** toggles the HUD,
+   **Ctrl+Alt+F5** reloads the selected user shader.
+4. Profiles save per-game and are selected automatically when you pick a matching window;
+   user shaders live in `shaders\user\`.
 
 > ⚠️ Anti-cheat: FlowScale never injects into games — it only captures like OBS does. Still, some
 > online anti-cheats flag screen-capture or fullscreen-topmost overlays. Use offline/single-player

@@ -24,7 +24,7 @@ on:
       onnxruntime_version:
         description: "Prebuilt ONNX Runtime version"
         type: string
-        default: "1.30.1"
+        default: "1.24.4"
 
 env:
   # Keep in sync with "builtin-baseline" in vcpkg.json.
@@ -42,26 +42,26 @@ jobs:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-bcache
       ORT_VERSION: ${{ inputs.onnxruntime_version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Restore pinned vcpkg clone
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ github.workspace }}/vcpkg-tool
           key: vcpkg-tool-${{ env.VCPKG_COMMIT }}
 
       - name: Restore vcpkg binary cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: vcpkg-bcache
           key: vcpkg-x64-windows-${{ hashFiles('vcpkg.json') }}-v2
 
       - name: Restore ONNX Runtime download cache
         if: ${{ inputs.neural }}
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: _deps/onnxruntime-win-x64-${{ inputs.onnxruntime_version }}
-          key: onnxruntime-win-x64-${{ inputs.onnxruntime_version }}
+          path: _deps/onnxruntime-dml-${{ inputs.onnxruntime_version }}
+          key: onnxruntime-dml-${{ inputs.onnxruntime_version }}-v1
 
       - name: Prepare build directories
         shell: bash
@@ -90,9 +90,21 @@ jobs:
           ninja --version
 
       - name: Setup MSVC x64
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         with:
           arch: x64
+
+      - name: Compile every HLSL shader (fxc cs_5_0, same compiler as runtime D3DCompile)
+        shell: pwsh
+        run: |
+          $fail = 0
+          $shaders = Get-ChildItem -Recurse src/scaling/shaders, src/framegen/shaders, shaders/user -Filter *.hlsl
+          foreach ($f in $shaders) {
+            & fxc /nologo /T cs_5_0 /E main /O3 /Fo NUL $f.FullName
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error file=$($f.FullName)::fxc failed"; $fail = 1 }
+            else { Write-Host "ok  $($f.Name)" }
+          }
+          exit $fail
 
       - name: Fetch prebuilt ONNX Runtime
         if: ${{ inputs.neural }}
@@ -107,7 +119,7 @@ jobs:
           -DVCPKG_TARGET_TRIPLET=x64-windows
           -DFLOWSCALE_BUILD_TESTS=ON
           -DFLOWSCALE_WITH_NEURAL=${{ inputs.neural && 'ON' || 'OFF' }}
-          -DONNXRUNTIME_ROOT_DIR="$PWD/_deps/onnxruntime-win-x64-$ORT_VERSION"
+          -DONNXRUNTIME_ROOT_DIR="$PWD/_deps/onnxruntime-dml-$ORT_VERSION"
 
       - name: Build
         shell: bash
@@ -126,6 +138,7 @@ jobs:
           test -d build/Release/models || { echo "models dir missing"; exit 1; }
           if [ "${{ inputs.neural }}" = "true" ]; then
             test -f build/Release/onnxruntime.dll || { echo "onnxruntime.dll missing"; exit 1; }
+            test -f build/Release/DirectML.dll || { echo "DirectML.dll missing"; exit 1; }
           fi
 
       - name: Package zip
@@ -133,7 +146,7 @@ jobs:
         run: scripts/package.ps1 -BuildDir build/Release -Name ${{ inputs.artifact_name }}
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ inputs.artifact_name }}
           path: dist/${{ inputs.artifact_name }}.zip

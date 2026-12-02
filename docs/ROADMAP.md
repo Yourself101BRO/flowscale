@@ -1,31 +1,78 @@
 # Roadmap
 
-## v0.1 — this release (flow core)
+Goal: a free, open-source (MIT) display-side frame generation and scaling tool that matches,
+then beats, Lossless Scaling — built only from original code and appropriately licensed
+dependencies. Primary test machine: Windows 11, RTX 4070 Laptop GPU. Must keep working on AMD
+and Intel GPUs.
 
-- [x] WGC per-window capture + DDA monitor fallback, zero-copy GPU path
-- [x] Scaler chain: Nearest / Bilinear / Sharp Bilinear / Lanczos-3 / FS1 + CAS + RCAS
-- [x] Flow-based frame generation x2/x3/x4 (block matching, occlusion-aware warp-blend)
-- [x] Borderless flip-model presenter, max frame latency 1, waitable pacing, HDR path
-- [x] LS-style UI, per-exe profiles, global hotkeys, latency/FPS HUD
-- [x] User-shader hot-reload (F5)
-- [x] Pure-math test suite (pacing, flow reference, samplers) — runs on any OS
+Status of each item lives in [PROGRESS.md](PROGRESS.md). The audit that started this plan is
+[AUDIT.md](AUDIT.md). Priorities: a stable, correct rendering engine first; features after.
 
-## v0.2 — neural GA
+## Phase 1 — Audit and repair *(code complete, hardware validation pending)*
 
-- [ ] Neural engine default-on once reference models are trained and shipped
-- [ ] Temporal (multi-frame) neural upscaler experiment
-- [ ] Per-title neural model selection (pixel-art vs 3D vs video)
-- [ ] Performance-adaptive flow quality (auto-drop preset when frame time exceeds budget)
+- [x] Full audit (security, build, resources, races, fake features) → AUDIT.md
+- [x] Builds with MSVC again; stub-SDK check made faithful to real WRL
+- [x] Upscaled output actually presented; shaders compile at runtime
+- [x] Correct CAS / RCAS / Lanczos-3 / sharp bilinear; aspect-correct output modes
+- [x] Frame pacer rewritten: real interpolation, x2–x8 fixed, Adaptive
+- [x] Flow textures sized per preset, re-allocated on change and on window resize
+- [x] Device-loss / target-close handling; no frozen overlay; no present-thread aborts
+- [x] DirectML session configuration; ORT from NuGet (GitHub releases withdrawn)
+- [x] Security fixes (pickle load, DLL search, profile parsing, pinned actions)
+- [ ] **Windows CI build green** (needs this branch pushed)
+- [ ] **On-hardware smoke test** on the RTX 4070 laptop (see PROGRESS.md checklist)
 
-## v0.3 — UX
+## Phase 2 — Graphics engine
 
-- [ ] In-game HUD config, screenshot bench (before/after PNG export)
-- [ ] Profile auto-learning (settings suggestions from observed content type)
-- [ ] VRR/tearing-aware pacing option (ALLOW_TEARING + present fence)
-- [ ] Multi-monitor presenter polish (move with target window across monitors)
+Ordered by impact on image quality and latency.
 
-## v1.0 — distribution
+1. **Motion estimation quality**
+   - Bidirectional flow (prev→cur and cur→prev) with forward–backward consistency → occlusion mask
+   - Proper intermediate-time flow (splat/project flow to time t instead of sampling cur-anchored flow)
+   - Smoothness regularisation (median / edge-aware filtering of the flow field)
+   - Hierarchical search on a real 3–4 level pyramid; temporal flow prediction from the previous field
+2. **Occlusion, ghosting and disocclusion**: per-pixel side selection from the consistency
+   mask; fallback to the nearer real frame in uncertain regions; a ghosting metric in tests
+3. **HUD / text preservation**: detect static, high-contrast UI regions (temporal stability +
+   edge density) and keep them from the nearest real frame instead of warping them
+4. **NVIDIA Optical Flow SDK investigation** (RTX 40 has the OFA). The NVOFA SDK is a
+   proprietary NVIDIA SDK with its own licence and a D3D11/D3D12/CUDA interface. Plan: optional,
+   runtime-loaded (no hard dependency), behind a vendor check, with the compute-shader flow as
+   the always-available path. Blocker: licence review before any code lands.
+5. **Neural path, done properly**: D3D11→D3D12 shared textures, DirectML EP with GPU I/O binding
+   (no CPU staging), a small interpolation net trained on legally obtained footage, measured
+   against the flow path. Blocker: no trained model exists yet.
+6. **Latency**: optional frame-latency 1 with tearing, "present as late as possible" scheduling
+   from measured GPU time, Reflex-style source-side hints are *not* available to a capture tool —
+   document the floor honestly
+7. **Pacing**: present-time feedback (`GetFrameStatistics` / DXGI present stats) to correct
+   the schedule against real scanout; VRR-aware cadence
+8. **HDR**: FP16 capture (WGC `R16G16B16A16Float`), scRGB pipeline, HDR10 swapchain + metadata
+9. **Multi-monitor**: follow the target across monitors; pick output monitor in the UI
+10. **Dual GPU**: render on dGPU, present on the iGPU-attached panel (cross-adapter copy cost
+    measured), or the reverse for laptops in hybrid mode
+11. **Upscalers**: AMD FSR 1 EASU (MIT, vendored with notice), true integer scaling mode is done;
+    evaluate xBR/ScaleFX-style pixel-art scalers
+12. **Cursor mapping** for windowed games (scaled cursor + input coordinate mapping)
 
-- [ ] Code-signing, installer, crash reporter
-- [ ] Localization (EN first)
-- [ ] CI: build + math tests on GitHub Actions (windows-latest), artifact upload
+## Phase 3 — User experience
+
+- Premium UI pass (keep D2D renderer; accessibility, keyboard navigation)
+- Automatic game detection (foreground fullscreen/borderless process watcher) and auto-start
+- Per-game profiles: editor, import/export
+- Configurable global shortcuts (conflict detection already in place)
+- Live overlay: real FPS, generated FPS, latency, GPU time, GPU utilisation (via D3DKMT/PDH
+  "GPU Engine" counters)
+- Recommended settings from adapter/VRAM/refresh rate
+- Installer + uninstaller (WiX or MSIX), code signing, crash reporter
+
+## Phase 4 — Testing and optimisation
+
+- GPU correctness tests on WARP (software D3D11) in CI: scaler golden images, flow recovery on
+  synthetic motion, warp t=0/t=1 identity
+- Performance harness: real FPS vs generated FPS, GPU ms per pass (timestamp queries already in),
+  pacing jitter, capture→present latency (external photodiode / LDAT-style for ground truth)
+- Artefact metrics: PSNR/SSIM/LPIPS of generated frames against held-out real frames
+- Head-to-head against a legally obtained copy of Lossless Scaling with identical captures —
+  results published only from real measurements
+- RTX 40 tuning (wave size, LDS tiling of SAD search, FP16 math) while keeping a portable path

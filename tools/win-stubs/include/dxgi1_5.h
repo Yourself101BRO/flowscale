@@ -31,3 +31,14 @@ struct IDXGIFactory5 : IDXGIFactory4 {
         (void)Feature; (void)pFeatureSupport; (void)FeatureSupportSize; return E_NOTIMPL;
     }
 };
+
+struct IDXGIOutput5 : IDXGIOutput4 {
+    virtual HRESULT DuplicateOutput1(IUnknown* pDevice, UINT Flags, UINT SupportedFormatsCount,
+                                     const DXGI_FORMAT* pSupportedFormats,
+                                     IDXGIOutputDuplication** ppOutputDuplication) {
+        (void)pDevice; (void)Flags; (void)SupportedFormatsCount; (void)pSupportedFormats; (void)ppOutputDuplication;
+        return E_NOTIMPL;
+    }
+};
+FS_UUID(IDXGIOutput5,  0x80a07424, 0xab52, 0x42eb, 0x83,0x3c,0x0c,0x42,0xfd,0x28,0x2d,0x98)
+FS_UUID(IDXGIFactory5, 0x7632e1f5, 0xee65, 0x4dca, 0x87,0xfd,0x84,0xcd,0x75,0xf8,0x83,0x8d)
