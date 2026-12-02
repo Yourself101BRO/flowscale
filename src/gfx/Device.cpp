@@ -45,6 +45,7 @@ static std::vector<std::pair<AdapterInfo, CPtr<IDXGIAdapter1>>> ListAdapters() {
         AdapterInfo info;
         info.name = d.Description;
         info.vramBytes = uint64_t(d.DedicatedVideoMemory);
+        info.vendorId = d.VendorId;
         int same = 0;
         for (const auto& e : out) same += e.first.name == info.name;
         info.key = same ? info.name + L" #" + std::to_wstring(same + 1) : info.name;

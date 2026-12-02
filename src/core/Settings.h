@@ -1,7 +1,8 @@
 // FlowScale — user settings model + JSON persistence.
 #pragma once
+#include <cstdint>
 #include <string>
-#include "util/Common.h"
+// Platform-neutral on purpose: the portable unit tests include this header.
 
 namespace fs {
 
@@ -36,7 +37,7 @@ struct Settings {
     std::wstring userShaderName;          // file in shaders/user (when algo == UserShader)
 
     // Target descriptor (what we capture).
-    HWND       targetHwnd = nullptr;
+    void*      targetHwnd = nullptr;      // HWND (opaque here to keep the header portable)
     std::wstring targetTitle;
     std::wstring targetExe;
 

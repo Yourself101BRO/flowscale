@@ -1,4 +1,5 @@
 #include "core/Settings.h"
+#include "util/Common.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 

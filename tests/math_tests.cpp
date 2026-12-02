@@ -13,6 +13,7 @@
 #include "../src/core/CursorMap.h"
 #include "../src/core/HotkeyText.h"
 #include "../src/core/GpuEngineStats.h"
+#include "../src/core/Recommend.h"
 
 #include <algorithm>
 #include <cmath>
@@ -698,6 +699,43 @@ static void TestGpuEngineStats() {
     CHECK(!fs::AggregateGpuUtilization(samples, me, 0x1, 0).valid);
 }
 
+// ------------------------------------------------------- recommendations --
+static void TestRecommend() {
+    fs::HardwareInfo rtx; rtx.gpuName = L"RTX 4070 Laptop"; rtx.vramBytes = 8ull << 30; rtx.vendorId = 0x10DE;
+    rtx.refreshHz = 165; rtx.monitorW = 2560; rtx.monitorH = 1600;
+    // 1280x720 game on a 2560x1600 165 Hz panel, running at 55 fps: 3x clean multiple.
+    rtx.sourceW = 1280; rtx.sourceH = 720; rtx.sourceFps = 55;
+    auto r = fs::RecommendSettings(rtx, fs::Settings{});
+    CHECK(r.settings.algo == fs::ScaleAlgo::FSR1);
+    CHECK(r.settings.fgMode == fs::FgMode::Fixed && r.settings.fgMultiplier == 3);
+    CHECK(r.settings.fgQuality == fs::FgQuality::Quality && r.settings.autoQuality);
+    CHECK(!r.settings.allowTearing && !r.reasons.empty());
+    // 48 fps on 165 Hz (3.44x): not a clean multiple -> Adaptive.
+    rtx.sourceFps = 48;
+    CHECK(fs::RecommendSettings(rtx, {}).settings.fgMode == fs::FgMode::Adaptive);
+    // Game at 150 fps on 165 Hz: FG off.
+    rtx.sourceFps = 150;
+    CHECK(fs::RecommendSettings(rtx, {}).settings.fgMode == fs::FgMode::Off);
+    // Retro 320x240 window: integer + nearest.
+    rtx.sourceW = 320; rtx.sourceH = 240; rtx.sourceFps = 0;
+    r = fs::RecommendSettings(rtx, {});
+    CHECK(r.settings.algo == fs::ScaleAlgo::Nearest && r.settings.scaleMode == fs::ScaleMode::Integer);
+    CHECK(r.settings.fgMode == fs::FgMode::Adaptive);            // unknown fps, 165 Hz
+    // Near-native 2400x1500 on 2560x1600: Lanczos.
+    rtx.sourceW = 2400; rtx.sourceH = 1500;
+    CHECK(fs::RecommendSettings(rtx, {}).settings.algo == fs::ScaleAlgo::Lanczos3);
+    // Integrated GPU on a 60 Hz panel with HDR on.
+    fs::HardwareInfo igpu; igpu.vramBytes = 128ull << 20; igpu.vendorId = 0x8086; igpu.refreshHz = 60;
+    igpu.monitorW = 1920; igpu.monitorH = 1080; igpu.monitorHdr = true;
+    r = fs::RecommendSettings(igpu, {});
+    CHECK(r.settings.fgQuality == fs::FgQuality::Performance);
+    CHECK(r.settings.fgMode == fs::FgMode::Off && r.settings.hdrPass);
+    // User fields not covered by recommendations are preserved.
+    fs::Settings base; base.showHud = false; base.fpsCap = 120;
+    r = fs::RecommendSettings(rtx, base);
+    CHECK(!r.settings.showHud && r.settings.fpsCap == 120);
+}
+
 // ---------------------------------------------------------- output geometry --
 static void TestOutputRect() {
     // Fit: 1280x720 on 2560x1600 -> 2560x1440, letterboxed by 80 px.
@@ -731,6 +769,7 @@ int main() {
     TestCursorMap();
     TestHotkeyText();
     TestGpuEngineStats();
+    TestRecommend();
     TestMedian9Network();
     TestJointBilateralFlow();
     TestOcclusionAwareInterpolation();

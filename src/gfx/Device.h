@@ -11,6 +11,7 @@ struct AdapterInfo {
     std::wstring key;        // stable identity: description (+ " #n" for identical GPUs)
     std::wstring name;       // description as reported by the driver
     uint64_t     vramBytes = 0;
+    uint32_t     vendorId = 0;
 };
 
 class Device {

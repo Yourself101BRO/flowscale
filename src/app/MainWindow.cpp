@@ -6,9 +6,11 @@
 // combo boxes (keyboard nav + long lists) and the FPS-cap edit — both
 // restyled dark via owner-draw + the DarkMode_Explorer theme class.
 #include "app/MainWindow.h"
+#include "core/Recommend.h"
 #include "util/Common.h"
 #include "util/Log.h"
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <windowsx.h>
 #include <uxtheme.h>
 #include <shellapi.h>
@@ -244,6 +246,8 @@ LRESULT MainWindow::Handle(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RefreshUserShaders();
             SyncComboSelections();
             building_ = false;
+        } else if (hit == HIT_AUTOSETUP) {
+            ApplyRecommendedSettings();
         } else if (hit == HIT_PLUS) {
             SaveCurrentAsProfile();
         } else if (hit == HIT_MINUS) {
@@ -454,6 +458,8 @@ void MainWindow::Layout() {
         const int p = y;
         geo_.refresh = { mx + mw - Dp(lay::PanelPad) - Dp(58), p + Dp(38),
                          mx + mw - Dp(lay::PanelPad),          p + Dp(38) + Dp(26) };
+        geo_.autoSetup = { mx + mw - Dp(lay::PanelPad) - Dp(58), p + Dp(72),
+                           mx + mw - Dp(lay::PanelPad),          p + Dp(72) + Dp(26) };
         MoveChild(IDC_TARGET, mx + Dp(lay::PanelPad), p + Dp(38),
                   mw - 2 * Dp(lay::PanelPad) - Dp(58) - Dp(10), Dp(26));
         MoveChild(IDC_MONITOR, mx + Dp(lay::PanelPad), p + Dp(72),
@@ -657,6 +663,9 @@ void MainWindow::PaintMain() {
         const bool hotR = hover_ == HIT_REFRESH;
         FillRound(geo_.refresh, Dpf(6), hotR ? pal::Hover : pal::PanelIn);
         Txt(geo_.refresh, L"REFRESH", fTiny_.Get(), hotR ? pal::Text : pal::Text2);
+        const bool hotA = hover_ == HIT_AUTOSETUP;
+        FillRound(geo_.autoSetup, Dpf(6), hotA ? pal::AccentH : pal::Accent);
+        Txt(geo_.autoSetup, L"AUTO", fTiny_.Get(), pal::Text);
     }
     y += Dp(lay::TargetH + lay::Gap);
 
@@ -738,6 +747,7 @@ void MainWindow::PaintMain() {
 int MainWindow::HitTest(int x, int y) const {
     if (InR(geo_.scaleBtn, x, y)) return HIT_SCALE;
     if (InR(geo_.refresh, x, y))  return HIT_REFRESH;
+    if (InR(geo_.autoSetup, x, y)) return HIT_AUTOSETUP;
     if (InR(geo_.plus, x, y))     return HIT_PLUS;
     if (InR(geo_.minus, x, y))    return HIT_MINUS;
     if (InR(geo_.shaders, x, y))  return HIT_SHADERS;
@@ -933,6 +943,57 @@ bool MainWindow::HandleHotkeyCapture(UINT msg, WPARAM wp) {
                   (k.Valid() && !hotkeyRegistered_[size_t(idx)] ? L" \x2014 already used by another app" : L"");
     InvalidateRect(hwnd_, nullptr, FALSE);
     return true;
+}
+
+void MainWindow::ApplyRecommendedSettings() {
+    HardwareInfo hw;
+    // GPU: the selected processing GPU, else the first (high-performance) one.
+    if (!adapters_.empty()) {
+        const AdapterInfo* a = &adapters_[0];
+        for (const auto& x : adapters_) if (!ui_.gpuAdapter.empty() && x.key == ui_.gpuAdapter) a = &x;
+        hw.gpuName = a->name; hw.vramBytes = a->vramBytes; hw.vendorId = a->vendorId;
+    }
+    // Monitor: the chosen output monitor, else the one holding the selected window.
+    const int sel = ComboBox_GetCurSel(GetDlgItem(hwnd_, IDC_TARGET));
+    HWND target = (sel >= 0 && sel < int(targets_.size())) ? targets_[size_t(sel)].hwnd : nullptr;
+    HMONITOR mon = target ? MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST) : MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST);
+    for (const auto& m : monitors_) if (!ui_.outputMonitor.empty() && m.device == ui_.outputMonitor) mon = m.handle;
+    MONITORINFOEXW mi{}; mi.cbSize = sizeof(mi);
+    if (GetMonitorInfoW(mon, &mi)) {
+        hw.monitorW = uint32_t(mi.rcMonitor.right - mi.rcMonitor.left);
+        hw.monitorH = uint32_t(mi.rcMonitor.bottom - mi.rcMonitor.top);
+        DEVMODEW dm{}; dm.dmSize = sizeof(dm);
+        if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1)
+            hw.refreshHz = double(dm.dmDisplayFrequency);
+    }
+    {
+        CPtr<IDXGIFactory2> f;
+        if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(f.GetAddressOf())))) hw.monitorHdr = Presenter::MonitorIsHdr(f.Get(), mon);
+    }
+    // Source: the selected window's captured size; fps if FlowScale is running.
+    if (target && target != GetShellWindow()) {
+        RECT fb{};
+        if (SUCCEEDED(DwmGetWindowAttribute(target, DWMWA_EXTENDED_FRAME_BOUNDS, &fb, sizeof(fb)))) {
+            hw.sourceW = uint32_t(std::max(0L, fb.right - fb.left));
+            hw.sourceH = uint32_t(std::max(0L, fb.bottom - fb.top));
+        }
+    }
+    if (running_) hw.sourceFps = Engine::I().stats.Snapshot().srcFps;
+
+    Settings cur; CollectSettings(cur);
+    const bool hdrBefore = cur.hdrPass;
+    const Recommendation rec = RecommendSettings(hw, cur);
+    ui_ = rec.settings;
+    building_ = true;
+    SyncComboSelections();
+    building_ = false;
+    for (const auto& why : rec.reasons) LOGI("auto-setup: %ls", why.c_str());
+    std::wstring msg = L"Auto-setup applied";
+    for (size_t i = 0; i < rec.reasons.size() && i < 3; ++i) msg += L" \x00B7 " + rec.reasons[i];
+    statusText_ = msg;
+    if (running_ && ui_.hdrPass != hdrBefore) { StopEngine(); StartEngine(); statusText_ = msg; }
+    else ApplySettingsLive();
+    InvalidateRect(hwnd_, nullptr, FALSE);
 }
 
 void MainWindow::AutoMatchProfile() {

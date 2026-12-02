@@ -65,10 +65,10 @@ typedef struct DXGI_SWAP_CHAIN_DESC {
     DXGI_SWAP_EFFECT SwapEffect; UINT Flags;
 } DXGI_SWAP_CHAIN_DESC;
 
-typedef struct DXGI_ADAPTER_DESC1 {
-    WCHAR Description[128]; LUID AdapterLuid;
+typedef struct DXGI_ADAPTER_DESC1 {            // real field order
+    WCHAR Description[128]; UINT VendorId; UINT DeviceId; UINT SubSysId; UINT Revision;
     size_t DedicatedVideoMemory; size_t DedicatedSystemMemory; size_t SharedSystemMemory;
-    UINT Flags;
+    LUID AdapterLuid; UINT Flags;
 } DXGI_ADAPTER_DESC1;
 
 typedef struct DXGI_OUTPUT_DESC {
