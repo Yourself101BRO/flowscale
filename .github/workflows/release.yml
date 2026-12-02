@@ -45,5 +45,7 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: release/*.zip
+          files: |
+            release/*.zip
+            release/*-setup.exe
           generate_release_notes: true
