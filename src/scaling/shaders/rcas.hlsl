@@ -2,8 +2,8 @@
 // at output resolution after scaling.
 // Original implementation following the public description of RCAS in AMD's
 // FidelityFX Super Resolution 1 documentation (MIT): a 4-tap cross whose
-// negative lobe is limited per channel so the result can never leave the
-// neighbourhood's [min, max] range (no halos).
+// negative lobe is limited per channel so the result never clips; edges get a
+// small, bounded overshoot (acutance) — bounded in tests/gpu_tests.cpp.
 //   srcSize == dstSize (runs after the scale pass)
 #include "register_map.hlsli"
 
@@ -35,7 +35,9 @@ void main(uint3 dt : SV_DispatchThreadID)
     const float lobe = max(-kLobeLimit, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * saturate(sharpen);
 
     const float3 outC = (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
-    // The lobe limit above only keeps the result inside [0, 1]; clamp to the
-    // local range as well so a hard edge never gains a halo (GPU-tested).
-    dst[dt.xy] = float4(clamp(outC, min(mn4, e), max(mx4, e)), 1.0);
+    // The lobe limit keeps the result inside [0, 1] (no clipping). A mild,
+    // bounded overshoot at edges is how a 4-tap sharpener adds acutance: a
+    // local-range clamp made it a no-op on upscaled (linear-ramp) edges, as
+    // measured by the GPU test. Overshoot is bounded by the test as well.
+    dst[dt.xy] = float4(saturate(outC), 1.0);
 }

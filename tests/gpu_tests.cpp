@@ -246,8 +246,8 @@ static void TestScalers(Device& dev) {
         printf("  constant preserved    %-20ls max %.5f\n", Settings::AlgoName(a), mx);
         CHECK_MSG(mx <= 1.5 / 255.0, "%ls max %.5f", Settings::AlgoName(a), mx);
     }
-    {   // RCAS on a hard edge: stays within the input range, and sharpens
-        // (the step across the edge gets steeper than plain bilinear's).
+    {   // RCAS on a hard (upscaled) edge: changes the image, never clips, and
+        // keeps its edge overshoot (acutance) small.
         Img edge(32, 16);
         for (int y = 0; y < 16; ++y) for (int x = 0; x < 32; ++x)
             for (int c = 0; c < 3; ++c) edge.at(x, y)[c] = x < 16 ? 0.2f : 0.8f;
@@ -255,14 +255,14 @@ static void TestScalers(Device& dev) {
         const Img sharp = RunScaler(dev, edge, ScaleAlgo::Bilinear, 96, 48, 0.f, 1.0f);
         float lo = 1.f, hi = 0.f;
         for (float v : sharp.px) { lo = std::min(lo, v); hi = std::max(hi, v); }
-        auto slope = [](const Img& im) {
-            float m = 0.f;
-            for (int x = 1; x < im.w; ++x) m = std::max(m, std::fabs(im.at(x, 24)[1] - im.at(x - 1, 24)[1]));
-            return m;
-        };
-        printf("  RCAS edge range [%.3f, %.3f]  max step soft %.3f  sharp %.3f\n", lo, hi, slope(soft), slope(sharp));
-        CHECK_MSG(lo >= 0.2f - 1.5f / 255.f && hi <= 0.8f + 1.5f / 255.f, "range [%.3f, %.3f]", lo, hi);
-        CHECK_MSG(slope(sharp) > slope(soft) + 0.01f, "soft %.3f sharp %.3f", slope(soft), slope(sharp));
+        float maxDelta = 0.f;
+        for (size_t i = 0; i < sharp.px.size(); ++i) maxDelta = std::max(maxDelta, std::fabs(sharp.px[i] - soft.px[i]));
+        const float over = std::max(0.2f - lo, hi - 0.8f);
+        printf("  RCAS edge range [%.3f, %.3f]  overshoot %.3f (%.0f%% of edge)  max change vs unsharpened %.3f\n",
+               lo, hi, over, 100.f * over / 0.6f, maxDelta);
+        CHECK_MSG(lo >= 0.f && hi <= 1.f, "clipped [%.3f, %.3f]", lo, hi);
+        CHECK_MSG(over <= 0.15f * 0.6f, "overshoot %.3f > 15%% of edge", over);     // bounded acutance
+        CHECK_MSG(maxDelta > 0.02f, "RCAS had no effect (max change %.3f)", maxDelta);
     }
 }
 

@@ -134,6 +134,7 @@ struct ID3D11DeviceContext : ID3D11DeviceChild {
     virtual void ClearRenderTargetView(ID3D11RenderTargetView*, const FLOAT[4]) {}
     virtual void CopySubresourceRegion(ID3D11Resource*, UINT, UINT, UINT, UINT, ID3D11Resource*, UINT, const D3D11_BOX*) {}
     virtual void Flush() {}
+    virtual void ClearUnorderedAccessViewFloat(ID3D11UnorderedAccessView*, const FLOAT[4]) {}
     virtual void CopyResource(ID3D11Resource* pDst, ID3D11Resource* pSrc) { (void)pDst; (void)pSrc; }
     virtual HRESULT Map(ID3D11Resource* pResource, UINT Subresource, D3D11_MAP MapType, UINT MapFlags,
                         D3D11_MAPPED_SUBRESOURCE* pMappedResource) {

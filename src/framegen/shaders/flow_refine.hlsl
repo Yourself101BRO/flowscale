@@ -1,12 +1,19 @@
 // FrameGen pass: flow refinement on the 1/2 luma pyramid.
 //
-// Seeds from the coarse field, searches ±refineR level px around it, fits a
-// parabola through the SAD neighborhood for sub-pixel precision (identical
-// formula to fs::flow::ParabolaSubPixel in the tested CPU reference).
-//   t0 prev luma (1/2), t1 cur luma (1/2), t2 coarse flow, u0 R16G16 flow
+// Multi-candidate seeding (as in video encoders): the coarse vector of this
+// cell, zero motion, the coarse vectors of the 4 neighbouring cells and the
+// previous frame's final vector for this cell are each scored by SAD; the
+// best one seeds a ±refineR search. A single coarse seed fails on content
+// with little low-frequency structure (fine texture moving a non-multiple of
+// 4 px: the 1/4-res blocks no longer correlate) — measured on WARP in CI.
+// Then a parabola fit through the SAD neighbourhood gives sub-pixel precision
+// (fs::flow::ParabolaSubPixel), skipped on exact matches (it is pure bias there).
+//   t0 prev luma (1/2), t1 cur luma (1/2), t2 coarse flow, t3 previous final
+//   field of the same direction, u0 R16G16 flow
 Texture2D<float>  texPrev : register(t0);
 Texture2D<float>  texCur  : register(t1);
 Texture2D<float2> texFlowA: register(t2);
+Texture2D<float2> texTemporal : register(t3);
 RWTexture2D<float2> dstF  : register(u0);
 
 cbuffer FgParams : register(b0)
@@ -48,17 +55,33 @@ void main(uint3 dt : SV_DispatchThreadID)
     // warp pass samples the field with texel centres = cell centres.
     const int2 center = int2((int2(dt.xy) * gridStep + (gridStep >> 1)) >> 1);   // cell center at half res
 
-    // Prior from the coarse field (nearest cell; grid resolutions match here).
-    const float2 priorL = texFlowA.Load(int3(dt.x, dt.y, 0)) * 0.5;   // source px -> half-res px
+    // Seed candidates in half-res px (fields are stored in source px).
+    const int2 gmax = int2(dstSize) - 1;
+    float2 cand[7];
+    cand[0] = texFlowA.Load(int3(dt.xy, 0));                                   // coarse, this cell
+    cand[1] = texTemporal.Load(int3(dt.xy, 0));                                // previous frame
+    cand[2] = float2(0, 0);                                                    // no motion
+    cand[3] = texFlowA.Load(int3(clamp(int2(dt.xy) + int2(-1, 0), 0, gmax), 0));
+    cand[4] = texFlowA.Load(int3(clamp(int2(dt.xy) + int2( 1, 0), 0, gmax), 0));
+    cand[5] = texFlowA.Load(int3(clamp(int2(dt.xy) + int2(0, -1), 0, gmax), 0));
+    cand[6] = texFlowA.Load(int3(clamp(int2(dt.xy) + int2(0,  1), 0, gmax), 0));
+    int2 seed = int2(0, 0);
+    float seedSad = 1e9;
+    [unroll] for (int c = 0; c < 7; ++c)
+    {
+        const int2 d = int2(round(cand[c] * 0.5));
+        const float sad = SadBlockHalf(center, center + d);
+        if (sad < seedSad) { seedSad = sad; seed = d; }
+    }
 
     float best = 1e9;
-    int2 bestD = int2(0, 0);
+    int2 bestD = seed;
     [loop]
     for (int dy = -refineR; dy <= refineR; ++dy)
         [loop]
         for (int dx = -refineR; dx <= refineR; ++dx)
         {
-            const int2 d = int2(round(priorL.x), round(priorL.y)) + int2(dx, dy);
+            const int2 d = seed + int2(dx, dy);
             const float sad = SadBlockHalf(center, center + d);
             if (sad < best) { best = sad; bestD = d; }
         }
@@ -70,14 +93,14 @@ void main(uint3 dt : SV_DispatchThreadID)
     float subX = 0;
     {
         const float den = s1 - 2 * s0 + s2;
-        if (den > 1e-6) subX = clamp(0.5 * (s1 - s2) / den, -0.5, 0.5);
+        if (den > 1e-6 && s0 > 1e-5) subX = clamp(0.5 * (s1 - s2) / den, -0.5, 0.5);
     }
     const float t1 = SadBlockHalf(center, center + bestD + int2(0, -1));
     const float t2 = SadBlockHalf(center, center + bestD + int2(0,  1));
     float subY = 0;
     {
         const float den = t1 - 2 * s0 + t2;
-        if (den > 1e-6) subY = clamp(0.5 * (t1 - t2) / den, -0.5, 0.5);
+        if (den > 1e-6 && s0 > 1e-5) subY = clamp(0.5 * (t1 - t2) / den, -0.5, 0.5);
     }
 
     dstF[dt.xy] = (float2(bestD) + float2(subX, subY)) * 2.0;   // back to source px

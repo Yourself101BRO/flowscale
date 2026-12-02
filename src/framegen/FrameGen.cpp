@@ -72,7 +72,7 @@ void FrameGen::ComputeYChain(YChain& y) {
 void FrameGen::EstimateFlow(YChain& from, YChain& to, Flow& out) {
     ID3D11DeviceContext* ctx = dev_->Ctx();
     ID3D11UnorderedAccessView* nullUav = nullptr;
-    ID3D11ShaderResourceView* nullSrv[3] = {};
+    ID3D11ShaderResourceView* nullSrv[4] = {};
 
     FgCb p{};
     p.srcSize[0] = w_; p.srcSize[1] = h_;
@@ -83,23 +83,25 @@ void FrameGen::EstimateFlow(YChain& from, YChain& to, Flow& out) {
     ctx->CSSetConstantBuffers(0, 1, cb_.GetAddressOf());
 
     auto pass = [&](CShader& cs, ID3D11ShaderResourceView* s0, ID3D11ShaderResourceView* s1,
-                    ID3D11ShaderResourceView* s2, ID3D11UnorderedAccessView* dst) {
-        ID3D11ShaderResourceView* srvs[3] = { s0, s1, s2 };
-        const UINT n = s2 ? 3 : (s1 ? 2 : 1);
-        ctx->CSSetShaderResources(0, n, srvs);
+                    ID3D11ShaderResourceView* s2, ID3D11ShaderResourceView* s3,
+                    ID3D11UnorderedAccessView* dst) {
+        ID3D11ShaderResourceView* srvs[4] = { s0, s1, s2, s3 };
+        ctx->CSSetShaderResources(0, 4, srvs);
         ctx->CSSetUnorderedAccessViews(0, 1, &dst, nullptr);
         ctx->CSSetShader(cs.Get(), nullptr, 0);
         ctx->Dispatch((gw_ + 7) / 8, (gh_ + 7) / 8, 1);
         ctx->CSSetUnorderedAccessViews(0, 1, &nullUav, nullptr);
-        ctx->CSSetShaderResources(0, 3, nullSrv);
+        ctx->CSSetShaderResources(0, 4, nullSrv);
     };
 
     // The shaders' "prev" input is where content comes FROM; the field lives on
     // the cells of their "cur" input.
-    pass(coarse_, from.quartSrv.Get(), to.quartSrv.Get(), nullptr, flowA_.uav.Get());
-    if (useRefine_) pass(refine_, from.halfSrv.Get(), to.halfSrv.Get(), flowA_.srv.Get(), flowB_.uav.Get());
+    pass(coarse_, from.quartSrv.Get(), to.quartSrv.Get(), nullptr, nullptr, flowA_.uav.Get());
+    // `out` still holds the previous frame's field of this direction: it is the
+    // temporal seed candidate, then gets overwritten by the median pass.
+    if (useRefine_) pass(refine_, from.halfSrv.Get(), to.halfSrv.Get(), flowA_.srv.Get(), out.srv.Get(), flowB_.uav.Get());
     else            ctx->CopyResource(flowB_.tex.Get(), flowA_.tex.Get());
-    pass(median_, flowB_.srv.Get(), nullptr, nullptr, out.uav.Get());
+    pass(median_, flowB_.srv.Get(), nullptr, nullptr, nullptr, out.uav.Get());
 }
 
 void FrameGen::RecomputeFlow() {
@@ -127,6 +129,10 @@ bool FrameGen::AllocFlow() {
         LOGE("FrameGen: flow texture allocation failed (%ux%u)", gw_, gh_);
         return false;
     }
+    // Fresh fields are zero motion (they seed the next estimate temporally).
+    const float zero[4] = { 0.f, 0.f, 0.f, 0.f };
+    for (Flow* f : { &flowA_, &flowB_, &bwd_, &fwd_ })
+        dev_->Ctx()->ClearUnorderedAccessViewFloat(f->uav.Get(), zero);
     allocStep_ = gridStep_;
     hasPrev_ = false;                        // the flow field must be recomputed
     ++generation_;

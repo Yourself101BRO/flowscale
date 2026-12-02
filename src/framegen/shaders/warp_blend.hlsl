@@ -55,17 +55,22 @@ float Luma(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 float StaticDetailLock(int2 px)
 {
     const int2 mx = int2(srcSize) - 1;
-    const float c  = Luma(texCur.Load(int3(px, 0)).rgb);
-    const float cp = Luma(texPrev.Load(int3(px, 0)).rgb);
-    const float centreSame = 1.0 - smoothstep(0.5 * kHudDiffMax, kHudDiffMax, abs(cp - c));
+    // "Same" compares all three channels (max abs difference): a luma-only
+    // test matched moving textured content by coincidence (GPU-tested).
+    const float3 cc = texCur.Load(int3(px, 0)).rgb;
+    const float3 cp = texPrev.Load(int3(px, 0)).rgb;
+    const float3 dc = abs(cp - cc);
+    const float c = Luma(cc);
+    const float centreSame = 1.0 - smoothstep(0.5 * kHudDiffMax, kHudDiffMax, max(dc.r, max(dc.g, dc.b)));
     float same = 0.0, detail = 0.0;
     [unroll] for (int j = -1; j <= 1; ++j)
         [unroll] for (int i = -1; i <= 1; ++i)
         {
             const int3 q = int3(clamp(px + int2(i, j), 0, mx), 0);
-            const float a = Luma(texPrev.Load(q).rgb), b = Luma(texCur.Load(q).rgb);
-            same   += abs(a - b) < kHudDiffMax ? 1.0 : 0.0;
-            detail += abs(b - c);
+            const float3 a = texPrev.Load(q).rgb, b = texCur.Load(q).rgb;
+            const float3 d = abs(a - b);
+            same   += max(d.r, max(d.g, d.b)) < kHudDiffMax ? 1.0 : 0.0;
+            detail += abs(Luma(b) - c);
         }
     detail *= 1.0 / 8.0;
     return centreSame * smoothstep(2.5, 4.0, same) * smoothstep(kHudDetailLo, kHudDetailHi, detail);
